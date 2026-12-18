@@ -184,6 +184,8 @@ pub const RETRO_ENVIRONMENT_GET_MEMORY_STATUS: u32 = 86 | RETRO_ENVIRONMENT_EXPE
 pub const RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS_2: u32 = 87;
 pub const RETRO_ENVIRONMENT_GET_VFS_AUTHORIZED_LOCATIONS: u32 = 93 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_MULTI: u32 = 94 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_HDR_METADATA: u32 = 101 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_DISPLAY_METADATA: u32 = 102 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME: u32 = 105 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_EXECUTION_PHASE: u32 = 106 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 
@@ -270,6 +272,8 @@ pub const RETRO_EXEC_MEM_MODE_UNRESTRICTED: u32 = 1;
 pub const RETRO_EXEC_MEM_MODE_RWX: u32 = 2;
 pub const RETRO_EXEC_MEM_MODE_WX_TOGGLE: u32 = 3;
 pub const RETRO_EXEC_MEM_MODE_DUAL_MAP: u32 = 4;
+pub const RETRO_HDR_SOURCE_FORMAT_HDR10_2101010: u32 = 1 << 0;
+pub const RETRO_HDR_SOURCE_FORMAT_SCRGB_RGBA16F: u32 = 1 << 1;
 pub const RETRO_AUDIO_SPEAKER_FRONT_LEFT: u32 = 0x001;
 pub const RETRO_AUDIO_SPEAKER_FRONT_RIGHT: u32 = 0x002;
 pub const RETRO_AUDIO_SPEAKER_FRONT_CENTER: u32 = 0x004;
@@ -1429,6 +1433,60 @@ pub struct retro_exec_mem_free {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct retro_hdr_metadata {
+    pub version: u32,
+    pub size: u32,
+    pub output_mode: u32,
+    pub source_formats: u32,
+    pub paper_white_nits: f32,
+    pub max_nits: f32,
+    pub min_nits: f32,
+    pub expand_gamut: u32,
+    pub max_cll: f32,
+    pub max_fall: f32,
+    pub color_primaries: u32,
+    pub transfer_function: u32,
+    pub passthrough: bool,
+    pub tonemap_operator: u32,
+    pub reserved: [u32; 8],
+}
+
+#[repr(C)]
+#[allow(non_snake_case)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct retro_display_geometry {
+    pub native_width: u32,
+    pub native_height: u32,
+    pub width_mm: u32,
+    pub height_mm: u32,
+    pub refresh_min_mHz: u32,
+    pub refresh_max_mHz: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct retro_display_color_caps {
+    pub peak_nits: f32,
+    pub min_nits: f32,
+    pub max_frame_avg_nits: f32,
+    pub primaries_xy: [u16; 8],
+    pub supported_eotf_mask: u32,
+    pub edid_gamma_x100: u32,
+    pub capability_source: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct retro_display_metadata {
+    pub version: u32,
+    pub size: u32,
+    pub geo: retro_display_geometry,
+    pub hdr: retro_hdr_metadata,
+    pub caps: retro_display_color_caps,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct retro_system_av_info {
     pub geometry: retro_game_geometry,
@@ -2130,6 +2188,51 @@ const _: () = {
     assert!(std::mem::align_of::<retro_exec_mem_free>() == 4);
     assert!(std::mem::offset_of!(retro_exec_mem_free, rx) == 0);
 
+    assert!(std::mem::size_of::<retro_hdr_metadata>() == 88);
+    assert!(std::mem::align_of::<retro_hdr_metadata>() == 4);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, version) == 0);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, size) == 4);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, output_mode) == 8);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, source_formats) == 12);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, paper_white_nits) == 16);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, max_nits) == 20);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, min_nits) == 24);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, expand_gamut) == 28);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, max_cll) == 32);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, max_fall) == 36);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, color_primaries) == 40);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, transfer_function) == 44);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, passthrough) == 48);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, tonemap_operator) == 52);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, reserved) == 56);
+
+    assert!(std::mem::size_of::<retro_display_geometry>() == 24);
+    assert!(std::mem::align_of::<retro_display_geometry>() == 4);
+    assert!(std::mem::offset_of!(retro_display_geometry, native_width) == 0);
+    assert!(std::mem::offset_of!(retro_display_geometry, native_height) == 4);
+    assert!(std::mem::offset_of!(retro_display_geometry, width_mm) == 8);
+    assert!(std::mem::offset_of!(retro_display_geometry, height_mm) == 12);
+    assert!(std::mem::offset_of!(retro_display_geometry, refresh_min_mHz) == 16);
+    assert!(std::mem::offset_of!(retro_display_geometry, refresh_max_mHz) == 20);
+
+    assert!(std::mem::size_of::<retro_display_color_caps>() == 40);
+    assert!(std::mem::align_of::<retro_display_color_caps>() == 4);
+    assert!(std::mem::offset_of!(retro_display_color_caps, peak_nits) == 0);
+    assert!(std::mem::offset_of!(retro_display_color_caps, min_nits) == 4);
+    assert!(std::mem::offset_of!(retro_display_color_caps, max_frame_avg_nits) == 8);
+    assert!(std::mem::offset_of!(retro_display_color_caps, primaries_xy) == 12);
+    assert!(std::mem::offset_of!(retro_display_color_caps, supported_eotf_mask) == 28);
+    assert!(std::mem::offset_of!(retro_display_color_caps, edid_gamma_x100) == 32);
+    assert!(std::mem::offset_of!(retro_display_color_caps, capability_source) == 36);
+
+    assert!(std::mem::size_of::<retro_display_metadata>() == 160);
+    assert!(std::mem::align_of::<retro_display_metadata>() == 4);
+    assert!(std::mem::offset_of!(retro_display_metadata, version) == 0);
+    assert!(std::mem::offset_of!(retro_display_metadata, size) == 4);
+    assert!(std::mem::offset_of!(retro_display_metadata, geo) == 8);
+    assert!(std::mem::offset_of!(retro_display_metadata, hdr) == 32);
+    assert!(std::mem::offset_of!(retro_display_metadata, caps) == 120);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -2713,6 +2816,51 @@ const _: () = {
     assert!(std::mem::align_of::<retro_exec_mem_free>() == 4);
     assert!(std::mem::offset_of!(retro_exec_mem_free, rx) == 0);
 
+    assert!(std::mem::size_of::<retro_hdr_metadata>() == 88);
+    assert!(std::mem::align_of::<retro_hdr_metadata>() == 4);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, version) == 0);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, size) == 4);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, output_mode) == 8);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, source_formats) == 12);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, paper_white_nits) == 16);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, max_nits) == 20);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, min_nits) == 24);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, expand_gamut) == 28);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, max_cll) == 32);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, max_fall) == 36);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, color_primaries) == 40);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, transfer_function) == 44);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, passthrough) == 48);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, tonemap_operator) == 52);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, reserved) == 56);
+
+    assert!(std::mem::size_of::<retro_display_geometry>() == 24);
+    assert!(std::mem::align_of::<retro_display_geometry>() == 4);
+    assert!(std::mem::offset_of!(retro_display_geometry, native_width) == 0);
+    assert!(std::mem::offset_of!(retro_display_geometry, native_height) == 4);
+    assert!(std::mem::offset_of!(retro_display_geometry, width_mm) == 8);
+    assert!(std::mem::offset_of!(retro_display_geometry, height_mm) == 12);
+    assert!(std::mem::offset_of!(retro_display_geometry, refresh_min_mHz) == 16);
+    assert!(std::mem::offset_of!(retro_display_geometry, refresh_max_mHz) == 20);
+
+    assert!(std::mem::size_of::<retro_display_color_caps>() == 40);
+    assert!(std::mem::align_of::<retro_display_color_caps>() == 4);
+    assert!(std::mem::offset_of!(retro_display_color_caps, peak_nits) == 0);
+    assert!(std::mem::offset_of!(retro_display_color_caps, min_nits) == 4);
+    assert!(std::mem::offset_of!(retro_display_color_caps, max_frame_avg_nits) == 8);
+    assert!(std::mem::offset_of!(retro_display_color_caps, primaries_xy) == 12);
+    assert!(std::mem::offset_of!(retro_display_color_caps, supported_eotf_mask) == 28);
+    assert!(std::mem::offset_of!(retro_display_color_caps, edid_gamma_x100) == 32);
+    assert!(std::mem::offset_of!(retro_display_color_caps, capability_source) == 36);
+
+    assert!(std::mem::size_of::<retro_display_metadata>() == 160);
+    assert!(std::mem::align_of::<retro_display_metadata>() == 4);
+    assert!(std::mem::offset_of!(retro_display_metadata, version) == 0);
+    assert!(std::mem::offset_of!(retro_display_metadata, size) == 4);
+    assert!(std::mem::offset_of!(retro_display_metadata, geo) == 8);
+    assert!(std::mem::offset_of!(retro_display_metadata, hdr) == 32);
+    assert!(std::mem::offset_of!(retro_display_metadata, caps) == 120);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -3187,6 +3335,51 @@ const _: () = {
     assert!(std::mem::size_of::<retro_exec_mem_free>() == 8);
     assert!(std::mem::align_of::<retro_exec_mem_free>() == 8);
     assert!(std::mem::offset_of!(retro_exec_mem_free, rx) == 0);
+
+    assert!(std::mem::size_of::<retro_hdr_metadata>() == 88);
+    assert!(std::mem::align_of::<retro_hdr_metadata>() == 4);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, version) == 0);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, size) == 4);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, output_mode) == 8);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, source_formats) == 12);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, paper_white_nits) == 16);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, max_nits) == 20);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, min_nits) == 24);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, expand_gamut) == 28);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, max_cll) == 32);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, max_fall) == 36);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, color_primaries) == 40);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, transfer_function) == 44);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, passthrough) == 48);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, tonemap_operator) == 52);
+    assert!(std::mem::offset_of!(retro_hdr_metadata, reserved) == 56);
+
+    assert!(std::mem::size_of::<retro_display_geometry>() == 24);
+    assert!(std::mem::align_of::<retro_display_geometry>() == 4);
+    assert!(std::mem::offset_of!(retro_display_geometry, native_width) == 0);
+    assert!(std::mem::offset_of!(retro_display_geometry, native_height) == 4);
+    assert!(std::mem::offset_of!(retro_display_geometry, width_mm) == 8);
+    assert!(std::mem::offset_of!(retro_display_geometry, height_mm) == 12);
+    assert!(std::mem::offset_of!(retro_display_geometry, refresh_min_mHz) == 16);
+    assert!(std::mem::offset_of!(retro_display_geometry, refresh_max_mHz) == 20);
+
+    assert!(std::mem::size_of::<retro_display_color_caps>() == 40);
+    assert!(std::mem::align_of::<retro_display_color_caps>() == 4);
+    assert!(std::mem::offset_of!(retro_display_color_caps, peak_nits) == 0);
+    assert!(std::mem::offset_of!(retro_display_color_caps, min_nits) == 4);
+    assert!(std::mem::offset_of!(retro_display_color_caps, max_frame_avg_nits) == 8);
+    assert!(std::mem::offset_of!(retro_display_color_caps, primaries_xy) == 12);
+    assert!(std::mem::offset_of!(retro_display_color_caps, supported_eotf_mask) == 28);
+    assert!(std::mem::offset_of!(retro_display_color_caps, edid_gamma_x100) == 32);
+    assert!(std::mem::offset_of!(retro_display_color_caps, capability_source) == 36);
+
+    assert!(std::mem::size_of::<retro_display_metadata>() == 160);
+    assert!(std::mem::align_of::<retro_display_metadata>() == 4);
+    assert!(std::mem::offset_of!(retro_display_metadata, version) == 0);
+    assert!(std::mem::offset_of!(retro_display_metadata, size) == 4);
+    assert!(std::mem::offset_of!(retro_display_metadata, geo) == 8);
+    assert!(std::mem::offset_of!(retro_display_metadata, hdr) == 32);
+    assert!(std::mem::offset_of!(retro_display_metadata, caps) == 120);
 
     assert!(std::mem::size_of::<retro_variable>() == 16);
     assert!(std::mem::align_of::<retro_variable>() == 8);

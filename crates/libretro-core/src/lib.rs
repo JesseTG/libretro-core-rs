@@ -13,6 +13,7 @@ mod callbacks;
 mod camera;
 mod content;
 mod disk;
+mod display;
 mod environment;
 #[cfg(all(feature = "glow", not(target_arch = "wasm32")))]
 mod glow_context;
@@ -61,6 +62,11 @@ pub use camera::{
 };
 pub use content::ContentContract;
 pub use disk::{DiskControlInterfaceVersion, DiskIndex, DiskTrayState};
+pub use display::{
+    DisplayCapabilitySource, DisplayColorCaps, DisplayEotf, DisplayEotfs, DisplayGeometry,
+    DisplayMetadata, DisplayPrimaries, HdrMetadata, HdrOutputMode, HdrSourceFormat,
+    HdrSourceFormats, SdrGamutExpansion, ToneMapOperator,
+};
 pub use environment::{
     AudioLatencyMillis, AudioSampleRateHz, AvEnable, AvEnableFlags, DevicePower, ExtendedMessage,
     FastForwardRatio, FastForwardingOverride, Language, MessageKind, MessageProgress,
@@ -8070,6 +8076,69 @@ mod tests {
         assert_eq!(env.memory_status(), None);
         assert_eq!(env.exec_mem_mode(), None);
         assert_eq!(env.alloc_exec_mem(100), None);
+    }
+
+    #[test]
+    fn hdr_and_display_metadata_send_a_zeroed_versioned_header() {
+        unsafe extern "C" fn metadata_env(command: u32, data: *mut c_void) -> bool {
+            match command {
+                raw::RETRO_ENVIRONMENT_GET_HDR_METADATA => {
+                    let hdr = unsafe { &mut *data.cast::<raw::retro_hdr_metadata>() };
+                    let expected = raw::retro_hdr_metadata {
+                        version: 1,
+                        size: mem::size_of::<raw::retro_hdr_metadata>() as u32,
+                        ..Default::default()
+                    };
+                    if *hdr != expected {
+                        return false;
+                    }
+                    hdr.output_mode = 2;
+                    hdr.source_formats = raw::RETRO_HDR_SOURCE_FORMAT_SCRGB_RGBA16F;
+                    hdr.paper_white_nits = 203.0;
+                    true
+                }
+                raw::RETRO_ENVIRONMENT_GET_DISPLAY_METADATA => {
+                    let display = unsafe { &mut *data.cast::<raw::retro_display_metadata>() };
+                    let expected = raw::retro_display_metadata {
+                        version: 1,
+                        size: mem::size_of::<raw::retro_display_metadata>() as u32,
+                        ..Default::default()
+                    };
+                    if *display != expected {
+                        return false;
+                    }
+                    display.geo.width_mm = 600;
+                    display.hdr.version = 1;
+                    display.hdr.size = mem::size_of::<raw::retro_hdr_metadata>() as u32;
+                    display.hdr.output_mode = 1;
+                    display.caps.supported_eotf_mask = 0b110;
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        let mut state = CoreState::default();
+        state.callbacks.environment = Some(metadata_env);
+        let mut env = Environment { state: &mut state };
+
+        let hdr = env.hdr_metadata().expect("the frontend should answer");
+        assert_eq!(hdr.output_mode, HdrOutputMode::LinearRec709);
+        assert_eq!(hdr.source_formats, HdrSourceFormat::ScrgbRgba16f);
+        assert_eq!(hdr.paper_white_nits, 203.0);
+
+        let display = env.display_metadata().expect("the frontend should answer");
+        assert_eq!(display.geometry.width_mm, Some(600));
+        assert_eq!(display.hdr.output_mode, HdrOutputMode::PqRec2020);
+        assert_eq!(
+            display.caps.supported_eotfs,
+            DisplayEotf::Pq | DisplayEotf::Hlg
+        );
+
+        state.callbacks.environment = Some(vfs_env);
+        let mut env = Environment { state: &mut state };
+        assert_eq!(env.hdr_metadata(), None);
+        assert_eq!(env.display_metadata(), None);
     }
 
     #[test]

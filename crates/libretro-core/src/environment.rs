@@ -9,14 +9,15 @@ use std::ptr;
 
 use enumflags2::{BitFlags, bitflags};
 
+use crate::display::METADATA_VERSION;
 use crate::{
     AudioSampleFormat, AudioSampleFormats, CameraInterface, CameraRequest, ControllerInfo,
-    DiskControlInterfaceVersion, Environment, ExecMemMode, ExecMemRegion, ExecutionPhase,
-    ExtendedGameInfo, FrameTime, InputDescriptor, InputDescriptorStorage, InputDeviceCapabilities,
-    LedInterface, LocationInterface, LogLevel, MemoryMapDescriptor, MemoryStatus,
-    MicrophoneInterface, MidiInterface, NetplayClientId, PerfInterface, RumbleInterface,
-    SavestateContext, SensorInterface, SerializationQuirks, SoftwareFramebuffer,
-    SoftwareFramebufferRequest, SubsystemInfo, SystemAvInfo, raw,
+    DiskControlInterfaceVersion, DisplayMetadata, Environment, ExecMemMode, ExecMemRegion,
+    ExecutionPhase, ExtendedGameInfo, FrameTime, HdrMetadata, InputDescriptor,
+    InputDescriptorStorage, InputDeviceCapabilities, LedInterface, LocationInterface, LogLevel,
+    MemoryMapDescriptor, MemoryStatus, MicrophoneInterface, MidiInterface, NetplayClientId,
+    PerfInterface, RumbleInterface, SavestateContext, SensorInterface, SerializationQuirks,
+    SoftwareFramebuffer, SoftwareFramebufferRequest, SubsystemInfo, SystemAvInfo, raw,
 };
 
 #[bitflags]
@@ -753,6 +754,41 @@ impl Environment<'_> {
             (&mut hz as *mut f32).cast::<c_void>(),
         ) {
             Some(RefreshRateHz::new(hz))
+        } else {
+            None
+        }
+    }
+
+    /// The frontend's HDR presentation (`RETRO_ENVIRONMENT_GET_HDR_METADATA`).
+    pub fn hdr_metadata(&mut self) -> Option<HdrMetadata> {
+        let mut metadata = raw::retro_hdr_metadata {
+            version: METADATA_VERSION,
+            size: size_of::<raw::retro_hdr_metadata>() as u32,
+            ..Default::default()
+        };
+        if self.call_env(
+            raw::RETRO_ENVIRONMENT_GET_HDR_METADATA,
+            (&mut metadata as *mut raw::retro_hdr_metadata).cast::<c_void>(),
+        ) {
+            Some(HdrMetadata::from_raw(&metadata))
+        } else {
+            None
+        }
+    }
+
+    /// The frontend's HDR presentation with what it knows of the display
+    /// (`RETRO_ENVIRONMENT_GET_DISPLAY_METADATA`).
+    pub fn display_metadata(&mut self) -> Option<DisplayMetadata> {
+        let mut metadata = raw::retro_display_metadata {
+            version: METADATA_VERSION,
+            size: size_of::<raw::retro_display_metadata>() as u32,
+            ..Default::default()
+        };
+        if self.call_env(
+            raw::RETRO_ENVIRONMENT_GET_DISPLAY_METADATA,
+            (&mut metadata as *mut raw::retro_display_metadata).cast::<c_void>(),
+        ) {
+            Some(DisplayMetadata::from_raw(&metadata))
         } else {
             None
         }

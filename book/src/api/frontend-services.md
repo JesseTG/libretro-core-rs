@@ -326,6 +326,27 @@ let av = env.audio_video_enable();   // selective frame skip
 Use them to choose conservative paths when the frontend is fast-forwarding
 or running on low battery, and to load locale-aware UI strings.
 
+## HDR and Display Metadata
+
+`Environment::hdr_metadata` reports how the frontend presents frames. A core
+with HDR output checks `source_formats` before it asks for an HDR pixel
+format, keeps an SDR path for when `set_pixel_format` refuses, and maps its
+normal white to `paper_white_nits`:
+
+```rust,ignore
+let hdr = env.hdr_metadata().unwrap_or_default();
+let use_hdr = hdr.source_formats.contains(HdrSourceFormat::ScrgbRgba16f)
+    && env.set_pixel_format(PixelFormat::ScrgbRgba16f);
+// scRGB 1.0 is 80 nits.
+self.sdr_white = if use_hdr { hdr.paper_white_nits / 80.0 } else { 1.0 };
+```
+
+`Environment::display_metadata` adds what the frontend knows of the display:
+`geometry` (resolution, physical size, refresh range) and `caps` (peak
+luminance, primaries, transfer functions). Unknown values are `None`.
+`hdr` there still describes presentation, not the panel. Query both again
+after the frontend's presentation or settings change.
+
 ## Tutorial Cross-Links
 
 - [Input](../input.md), [Audio](../audio.md), [OpenGL](../opengl.md) for
