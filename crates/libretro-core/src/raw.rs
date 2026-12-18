@@ -1361,13 +1361,24 @@ const fn max_usize(a: usize, b: usize) -> usize {
     if a > b { a } else { b }
 }
 
+// i386 System V aligns 64-bit scalars to 4 bytes inside structs; Windows
+// aligns them to 8.
+#[cfg(all(target_pointer_width = "32", target_arch = "x86"))]
+const fn by_u64_align(system_v: usize, windows: usize) -> usize {
+    if std::mem::align_of::<u64>() == 4 {
+        system_v
+    } else {
+        windows
+    }
+}
+
 #[cfg(all(target_pointer_width = "32", target_arch = "x86"))]
 const _: () = {
     assert!(std::mem::size_of::<retro_system_info>() == 16);
     assert!(std::mem::align_of::<retro_system_info>() == 4);
     assert!(std::mem::offset_of!(retro_system_info, need_fullpath) == 12);
 
-    assert!(std::mem::size_of::<retro_system_av_info>() == 40);
+    assert!(std::mem::size_of::<retro_system_av_info>() == by_u64_align(36, 40));
 
     assert!(std::mem::size_of::<retro_message>() == 8);
     assert!(std::mem::align_of::<retro_message>() == 4);
@@ -1507,7 +1518,7 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_sensor_interface, get_sensor_input) == 4);
 
     assert!(std::mem::size_of::<retro_camera_callback>() == 40);
-    assert!(std::mem::align_of::<retro_camera_callback>() == 4);
+    assert!(std::mem::align_of::<retro_camera_callback>() == by_u64_align(4, 8));
     assert!(std::mem::offset_of!(retro_camera_callback, caps) == 0);
     assert!(std::mem::offset_of!(retro_camera_callback, width) == 8);
     assert!(std::mem::offset_of!(retro_camera_callback, height) == 12);
