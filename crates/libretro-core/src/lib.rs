@@ -30,6 +30,7 @@ mod sensors;
 mod subsystem;
 mod vfs;
 
+use hw_render::ContextNegotiationStorage;
 use netplay::NetpacketNotification;
 use std::any::Any;
 use std::borrow::Cow;
@@ -1400,19 +1401,19 @@ impl<'a> Environment<'a> {
         .then_some(interface.interface_version)
     }
 
+    /// Tells the frontend which context negotiation interface the core uses.
+    ///
+    /// Only the type and version are set: every other member of the API's
+    /// struct is zero. Vulkan version 2 requires `get_application_info`, so a
+    /// higher Vulkan version is sent as 1.
     pub fn set_hw_render_context_negotiation_interface(
         &mut self,
         interface: HwRenderContextNegotiationInterface,
     ) -> bool {
-        self.state.hw_render_context_negotiation = Some(interface.as_raw());
-        let stored = {
-            let stored = self
-                .state
-                .hw_render_context_negotiation
-                .as_mut()
-                .expect("just stored HW render context negotiation interface");
-            stored as *mut raw::retro_hw_render_context_negotiation_interface
-        };
+        let stored: *mut ContextNegotiationStorage = self
+            .state
+            .hw_render_context_negotiation
+            .insert(ContextNegotiationStorage::new(interface));
         let ok = self.call_env(
             raw::RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE,
             stored.cast::<c_void>(),
@@ -2594,7 +2595,7 @@ struct CoreState {
     log_callback: Option<RawLogCallback>,
     hw_render: Option<RawHwRenderCallback>,
     creating_glow_context_allowed: bool,
-    hw_render_context_negotiation: Option<raw::retro_hw_render_context_negotiation_interface>,
+    hw_render_context_negotiation: Option<ContextNegotiationStorage>,
     requested_system_av_info: Option<SystemAvInfo>,
     /// Counts `retro_unload_game` and `retro_deinit` calls, so an answer to
     /// a request is delivered only to the content session that made it.
@@ -8778,7 +8779,65 @@ mod tests {
         let captured = captured_hw_render_state()
             .lock()
             .expect("hw render capture mutex poisoned");
-        assert_eq!(captured.last_context_negotiation, Some(requested));
+        // Version 2 requires callbacks, which this API cannot give.
+        assert_eq!(
+            captured.last_context_negotiation,
+            Some(HwRenderContextNegotiationInterface::vulkan(1))
+        );
+    }
+
+    #[test]
+    fn negotiation_interface_gives_a_frontend_every_member_it_reads() {
+        /// libretro_vulkan.h's struct, the largest a frontend reads.
+        #[repr(C)]
+        struct VulkanNegotiation {
+            interface_type: i32,
+            interface_version: u32,
+            callbacks: [Option<unsafe extern "C" fn()>; 5],
+        }
+        static READ: Mutex<Vec<(i32, u32, bool)>> = Mutex::new(Vec::new());
+
+        unsafe extern "C" fn negotiation_env(command: u32, data: *mut c_void) -> bool {
+            if command != raw::RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE {
+                return false;
+            }
+            let read = unsafe { &*data.cast::<VulkanNegotiation>() };
+            READ.lock().unwrap().push((
+                read.interface_type,
+                read.interface_version,
+                read.callbacks.iter().all(Option::is_none),
+            ));
+            true
+        }
+
+        // The pointer must cover the whole struct.
+        assert!(mem::size_of::<ContextNegotiationStorage>() >= mem::size_of::<VulkanNegotiation>());
+        let mut state = CoreState::default();
+        state.callbacks.environment = Some(negotiation_env);
+        let mut env = Environment { state: &mut state };
+        for version in [0, 1, 2, 9] {
+            assert!(env.set_hw_render_context_negotiation_interface(
+                HwRenderContextNegotiationInterface::vulkan(version)
+            ));
+        }
+        // A type the crate does not name keeps its version.
+        assert!(env.set_hw_render_context_negotiation_interface(
+            HwRenderContextNegotiationInterface::new(
+                HwRenderContextNegotiationInterfaceType::Unknown(1),
+                2
+            )
+        ));
+
+        assert_eq!(
+            *READ.lock().unwrap(),
+            [
+                (0, 0, true),
+                (0, 1, true),
+                (0, 1, true),
+                (0, 1, true),
+                (1, 2, true),
+            ]
+        );
     }
 
     #[test]

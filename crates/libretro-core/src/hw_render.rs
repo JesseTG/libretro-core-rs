@@ -192,6 +192,34 @@ impl HwRenderContextNegotiationInterface {
     }
 }
 
+/// The most members an API's negotiation struct adds after the two base
+/// ones: `libretro_vulkan.h` has five callbacks. D3D11 and D3D12 add one
+/// `unsigned`.
+const NEGOTIATION_EXTENSION_LEN: usize = 5;
+
+/// What the frontend is given: it keeps the pointer and reads its API's whole
+/// struct from it, not only the base.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ContextNegotiationStorage {
+    pub(crate) base: raw::retro_hw_render_context_negotiation_interface,
+    pub(crate) extension: [Option<unsafe extern "C" fn()>; NEGOTIATION_EXTENSION_LEN],
+}
+
+impl ContextNegotiationStorage {
+    pub(crate) fn new(interface: HwRenderContextNegotiationInterface) -> Self {
+        let mut base = interface.as_raw();
+        // Version 2 requires `get_application_info`, which cannot be given.
+        if interface.interface_type == HwRenderContextNegotiationInterfaceType::Vulkan {
+            base.interface_version = base.interface_version.min(1);
+        }
+        Self {
+            base,
+            extension: [None; NEGOTIATION_EXTENSION_LEN],
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
