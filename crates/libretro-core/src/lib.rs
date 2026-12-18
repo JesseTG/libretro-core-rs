@@ -1587,6 +1587,47 @@ impl<'a> Environment<'a> {
         ok
     }
 
+    /// Registers a context negotiation interface that has API-specific
+    /// members after its type and version, such as
+    /// `retro_hw_render_context_negotiation_interface_vulkan` from
+    /// `libretro_vulkan.h` with its callbacks.
+    ///
+    /// The core declares the struct, because the API-specific headers are
+    /// outside `libretro.h`. `set_hw_render_context_negotiation_interface`
+    /// sends the type and version alone.
+    ///
+    /// # Safety
+    ///
+    /// `T` must be the `#[repr(C)]` struct the frontend's header declares for
+    /// the type and version in its first two members: an `i32` interface
+    /// type, then a `u32` interface version. The frontend reads every member
+    /// that version declares and calls the functions among them, from any
+    /// thread, until the core is unloaded.
+    pub unsafe fn set_hw_render_context_negotiation_interface_subtype<T: Sync>(
+        &mut self,
+        interface: &'static T,
+    ) -> bool {
+        const {
+            assert!(
+                mem::size_of::<T>()
+                    >= mem::size_of::<raw::retro_hw_render_context_negotiation_interface>()
+            );
+            assert!(
+                mem::align_of::<T>()
+                    >= mem::align_of::<raw::retro_hw_render_context_negotiation_interface>()
+            );
+        }
+        let ok = self.call_env(
+            raw::RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE,
+            ptr::from_ref(interface).cast_mut().cast::<c_void>(),
+        );
+        if ok {
+            // The frontend reads the core's struct now, not the library's copy.
+            self.state.hw_render_context_negotiation = None;
+        }
+        ok
+    }
+
     pub fn preferred_hw_render(&mut self) -> Option<PreferredHwRender> {
         let mut context_type = HwContextType::None;
         let supports_non_preferred_context = self.call_env(
@@ -10628,6 +10669,81 @@ mod tests {
             .lock()
             .expect("hw render capture mutex poisoned");
         assert_eq!(captured.last_context_negotiation, Some(requested));
+    }
+
+    #[test]
+    fn context_negotiation_subtype_reaches_the_frontend_with_its_callbacks() {
+        #[repr(C)]
+        struct NegotiationSubtype {
+            interface_type: i32,
+            interface_version: u32,
+            answer: unsafe extern "C" fn() -> u32,
+        }
+
+        unsafe extern "C" fn answer() -> u32 {
+            42
+        }
+
+        static INTERFACE: NegotiationSubtype = NegotiationSubtype {
+            interface_type: raw::retro_hw_render_context_negotiation_interface_type::Vulkan as i32,
+            interface_version: 2,
+            answer,
+        };
+        static ACCEPT_SUBTYPE: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        static SEEN: Mutex<Option<(i32, u32, u32)>> = Mutex::new(None);
+
+        unsafe extern "C" fn negotiation_env(command: u32, data: *mut c_void) -> bool {
+            if command != raw::RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE {
+                return false;
+            }
+            // SAFETY: Every interface this test registers starts with the base.
+            let base =
+                unsafe { *data.cast::<raw::retro_hw_render_context_negotiation_interface>() };
+            if base.interface_version != INTERFACE.interface_version {
+                // The library's copy of a base interface.
+                return true;
+            }
+            if !ACCEPT_SUBTYPE.load(Ordering::SeqCst) {
+                return false;
+            }
+            // SAFETY: Only `INTERFACE` has this version.
+            let interface = unsafe { &*data.cast::<NegotiationSubtype>() };
+            *SEEN.lock().expect("negotiation capture mutex poisoned") = Some((
+                interface.interface_type,
+                interface.interface_version,
+                // SAFETY: `answer` takes no arguments and has no preconditions.
+                unsafe { (interface.answer)() },
+            ));
+            true
+        }
+
+        let mut state = CoreState::default();
+        state.callbacks.environment = Some(negotiation_env);
+        let mut env = Environment { state: &mut state };
+        assert!(env.set_hw_render_context_negotiation_interface(
+            HwRenderContextNegotiationInterface::vulkan(1)
+        ));
+
+        // SAFETY: `NegotiationSubtype` starts with the type and the version.
+        let refused =
+            !unsafe { env.set_hw_render_context_negotiation_interface_subtype(&INTERFACE) };
+        assert!(refused);
+        // The frontend still reads the base interface it accepted.
+        assert!(env.state.hw_render_context_negotiation.is_some());
+
+        ACCEPT_SUBTYPE.store(true, Ordering::SeqCst);
+        // SAFETY: As above.
+        assert!(unsafe { env.set_hw_render_context_negotiation_interface_subtype(&INTERFACE) });
+        assert!(env.state.hw_render_context_negotiation.is_none());
+        assert_eq!(
+            *SEEN.lock().expect("negotiation capture mutex poisoned"),
+            Some((
+                raw::retro_hw_render_context_negotiation_interface_type::Vulkan as i32,
+                2,
+                42
+            ))
+        );
     }
 
     #[test]
