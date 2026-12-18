@@ -5,13 +5,14 @@ This file tracks ergonomic coverage of `include/libretro.h`. The source of truth
 or category ownership changes.
 
 <!-- libretro-coverage-counts
-kind.constant=236
-kind.enum=16
+kind.constant=419
+kind.enum=22
 kind.function=25
-kind.struct=56
-kind.typedef=91
+kind.struct=99
+kind.typedef=126
+status.missing=267
 status.typed-wrapper=424
-total=424
+total=691
 -->
 
 ## Current Snapshot
