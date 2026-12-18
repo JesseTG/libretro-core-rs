@@ -174,7 +174,10 @@ pub const RETRO_ENVIRONMENT_GET_PLAYLIST_DIRECTORY: u32 = 79;
 pub const RETRO_ENVIRONMENT_GET_FILE_BROWSER_START_DIRECTORY: u32 = 80;
 pub const RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE: u32 = 81 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX: u32 = 82 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_EXEC_MEM_ALLOC: u32 = 83;
+pub const RETRO_ENVIRONMENT_EXEC_MEM_FREE: u32 = 84;
 pub const RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_FLOAT: u32 = 85 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_MEMORY_STATUS: u32 = 86 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_VFS_AUTHORIZED_LOCATIONS: u32 = 93 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_MULTI: u32 = 94 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 
@@ -255,6 +258,11 @@ pub const RETRO_VFS_VOLUME_WANT_FLAGS: u32 = 1 << 0;
 pub const RETRO_VFS_VOLUME_WANT_MOUNT: u32 = 1 << 1;
 pub const RETRO_VFS_VOLUME_WANT_KIND: u32 = 1 << 2;
 pub const RETRO_VFS_VERITY_MAX: usize = 64;
+pub const RETRO_EXEC_MEM_MODE_UNAVAILABLE: u32 = 0;
+pub const RETRO_EXEC_MEM_MODE_UNRESTRICTED: u32 = 1;
+pub const RETRO_EXEC_MEM_MODE_RWX: u32 = 2;
+pub const RETRO_EXEC_MEM_MODE_WX_TOGGLE: u32 = 3;
+pub const RETRO_EXEC_MEM_MODE_DUAL_MAP: u32 = 4;
 pub const RETRO_AUDIO_SPEAKER_FRONT_LEFT: u32 = 0x001;
 pub const RETRO_AUDIO_SPEAKER_FRONT_RIGHT: u32 = 0x002;
 pub const RETRO_AUDIO_SPEAKER_FRONT_CENTER: u32 = 0x004;
@@ -1358,6 +1366,41 @@ pub struct retro_throttle_state {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct retro_memory_status {
+    pub free: u64,
+    pub total: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct retro_exec_mem_alloc {
+    pub version: u32,
+    pub size: usize,
+    pub mode: u32,
+    pub rx: *mut c_void,
+    pub rw: *mut c_void,
+}
+
+impl Default for retro_exec_mem_alloc {
+    fn default() -> Self {
+        Self {
+            version: 0,
+            size: 0,
+            mode: 0,
+            rx: std::ptr::null_mut(),
+            rw: std::ptr::null_mut(),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct retro_exec_mem_free {
+    pub rx: *mut c_void,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct retro_system_av_info {
     pub geometry: retro_game_geometry,
@@ -2037,6 +2080,23 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_throttle_state, mode) == 0);
     assert!(std::mem::offset_of!(retro_throttle_state, rate) == 4);
 
+    assert!(std::mem::size_of::<retro_memory_status>() == 16);
+    assert!(std::mem::align_of::<retro_memory_status>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_memory_status, free) == 0);
+    assert!(std::mem::offset_of!(retro_memory_status, total) == 8);
+
+    assert!(std::mem::size_of::<retro_exec_mem_alloc>() == 20);
+    assert!(std::mem::align_of::<retro_exec_mem_alloc>() == 4);
+    assert!(std::mem::offset_of!(retro_exec_mem_alloc, version) == 0);
+    assert!(std::mem::offset_of!(retro_exec_mem_alloc, size) == 4);
+    assert!(std::mem::offset_of!(retro_exec_mem_alloc, mode) == 8);
+    assert!(std::mem::offset_of!(retro_exec_mem_alloc, rx) == 12);
+    assert!(std::mem::offset_of!(retro_exec_mem_alloc, rw) == 16);
+
+    assert!(std::mem::size_of::<retro_exec_mem_free>() == 4);
+    assert!(std::mem::align_of::<retro_exec_mem_free>() == 4);
+    assert!(std::mem::offset_of!(retro_exec_mem_free, rx) == 0);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -2598,6 +2658,23 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_throttle_state, mode) == 0);
     assert!(std::mem::offset_of!(retro_throttle_state, rate) == 4);
 
+    assert!(std::mem::size_of::<retro_memory_status>() == 16);
+    assert!(std::mem::align_of::<retro_memory_status>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_memory_status, free) == 0);
+    assert!(std::mem::offset_of!(retro_memory_status, total) == 8);
+
+    assert!(std::mem::size_of::<retro_exec_mem_alloc>() == 20);
+    assert!(std::mem::align_of::<retro_exec_mem_alloc>() == 4);
+    assert!(std::mem::offset_of!(retro_exec_mem_alloc, version) == 0);
+    assert!(std::mem::offset_of!(retro_exec_mem_alloc, size) == 4);
+    assert!(std::mem::offset_of!(retro_exec_mem_alloc, mode) == 8);
+    assert!(std::mem::offset_of!(retro_exec_mem_alloc, rx) == 12);
+    assert!(std::mem::offset_of!(retro_exec_mem_alloc, rw) == 16);
+
+    assert!(std::mem::size_of::<retro_exec_mem_free>() == 4);
+    assert!(std::mem::align_of::<retro_exec_mem_free>() == 4);
+    assert!(std::mem::offset_of!(retro_exec_mem_free, rx) == 0);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -3050,6 +3127,23 @@ const _: () = {
     assert!(std::mem::align_of::<retro_throttle_state>() == 4);
     assert!(std::mem::offset_of!(retro_throttle_state, mode) == 0);
     assert!(std::mem::offset_of!(retro_throttle_state, rate) == 4);
+
+    assert!(std::mem::size_of::<retro_memory_status>() == 16);
+    assert!(std::mem::align_of::<retro_memory_status>() == 8);
+    assert!(std::mem::offset_of!(retro_memory_status, free) == 0);
+    assert!(std::mem::offset_of!(retro_memory_status, total) == 8);
+
+    assert!(std::mem::size_of::<retro_exec_mem_alloc>() == 40);
+    assert!(std::mem::align_of::<retro_exec_mem_alloc>() == 8);
+    assert!(std::mem::offset_of!(retro_exec_mem_alloc, version) == 0);
+    assert!(std::mem::offset_of!(retro_exec_mem_alloc, size) == 8);
+    assert!(std::mem::offset_of!(retro_exec_mem_alloc, mode) == 16);
+    assert!(std::mem::offset_of!(retro_exec_mem_alloc, rx) == 24);
+    assert!(std::mem::offset_of!(retro_exec_mem_alloc, rw) == 32);
+
+    assert!(std::mem::size_of::<retro_exec_mem_free>() == 8);
+    assert!(std::mem::align_of::<retro_exec_mem_free>() == 8);
+    assert!(std::mem::offset_of!(retro_exec_mem_free, rx) == 0);
 
     assert!(std::mem::size_of::<retro_variable>() == 16);
     assert!(std::mem::align_of::<retro_variable>() == 8);

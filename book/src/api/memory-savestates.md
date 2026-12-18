@@ -213,6 +213,40 @@ Useful `SoftwareFramebuffer` methods:
 Always handle the `None` fallback path: not every frontend exposes a
 software framebuffer, and the answer can change between frames.
 
+## Memory Status and Executable Memory
+
+`Environment::memory_status` reports the machine's physical memory, so a
+core can fit a large pool or cache to it instead of to a fixed default.
+`free` and `total` are `None` when the frontend cannot tell. `free` changes
+from moment to moment and may count reclaimable cache: take a fraction of it.
+
+```rust,ignore
+let pool_bytes = env
+    .memory_status()
+    .and_then(|status| status.free)
+    .map_or(DEFAULT_POOL_BYTES, |free| (free / 4).min(MAX_POOL_BYTES));
+```
+
+On platforms that restrict executable memory, a JIT asks the frontend for it.
+Probe first with `exec_mem_mode`, which allocates nothing:
+
+```rust,ignore
+match env.exec_mem_mode() {
+    None | Some(ExecMemMode::Unrestricted) => self.allocate_own_code_cache(),
+    Some(ExecMemMode::Unavailable) => self.use_interpreter(),
+    Some(_) => {
+        let region = env.alloc_exec_mem(CODE_CACHE_BYTES);
+        self.use_code_cache(region);
+    }
+}
+```
+
+An `ExecMemRegion` holds an `rx` pointer to run code from and an `rw` pointer
+to write it through. They differ only in `ExecMemMode::DualMap`; in
+`WxToggle` mode the core switches the pages' protection itself. The frontend
+frees every region when the game unloads, and `free_exec_mem` frees one
+sooner.
+
 ## Reference
 
 - [Runtime Video and Audio](runtime-video-audio.md) — normal frame

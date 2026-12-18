@@ -11,11 +11,12 @@ use enumflags2::{BitFlags, bitflags};
 
 use crate::{
     AudioSampleFormat, AudioSampleFormats, CameraInterface, CameraRequest, ControllerInfo,
-    DiskControlInterfaceVersion, Environment, ExtendedGameInfo, FrameTime, InputDescriptor,
-    InputDescriptorStorage, InputDeviceCapabilities, LedInterface, LocationInterface, LogLevel,
-    MemoryMapDescriptor, MicrophoneInterface, MidiInterface, NetplayClientId, PerfInterface,
-    RumbleInterface, SavestateContext, SensorInterface, SerializationQuirks, SoftwareFramebuffer,
-    SoftwareFramebufferRequest, SubsystemInfo, SystemAvInfo, raw,
+    DiskControlInterfaceVersion, Environment, ExecMemMode, ExecMemRegion, ExtendedGameInfo,
+    FrameTime, InputDescriptor, InputDescriptorStorage, InputDeviceCapabilities, LedInterface,
+    LocationInterface, LogLevel, MemoryMapDescriptor, MemoryStatus, MicrophoneInterface,
+    MidiInterface, NetplayClientId, PerfInterface, RumbleInterface, SavestateContext,
+    SensorInterface, SerializationQuirks, SoftwareFramebuffer, SoftwareFramebufferRequest,
+    SubsystemInfo, SystemAvInfo, raw,
 };
 
 #[bitflags]
@@ -530,6 +531,10 @@ impl Language {
         }
     }
 }
+
+/// The `retro_exec_mem_alloc` version this crate fills in; the header has no
+/// constant for it.
+const EXEC_MEM_ALLOC_VERSION: u32 = 1;
 
 impl Environment<'_> {
     pub fn set_rotation(&mut self, rotation: VideoRotation) -> bool {
@@ -1342,6 +1347,72 @@ impl Environment<'_> {
         } else {
             None
         }
+    }
+
+    /// Physical memory sizes, to fit large pools to the machine
+    /// (`RETRO_ENVIRONMENT_GET_MEMORY_STATUS`).
+    pub fn memory_status(&mut self) -> Option<MemoryStatus> {
+        let mut status = raw::retro_memory_status::default();
+        if self.call_env(
+            raw::RETRO_ENVIRONMENT_GET_MEMORY_STATUS,
+            (&mut status as *mut raw::retro_memory_status).cast::<c_void>(),
+        ) {
+            Some(MemoryStatus::from_raw(status))
+        } else {
+            None
+        }
+    }
+
+    /// How `alloc_exec_mem` would provide executable memory, without
+    /// allocating any. `None` means the frontend leaves executable memory to
+    /// the core.
+    pub fn exec_mem_mode(&mut self) -> Option<ExecMemMode> {
+        let mut alloc = raw::retro_exec_mem_alloc {
+            version: EXEC_MEM_ALLOC_VERSION,
+            ..Default::default()
+        };
+        if self.call_env(
+            raw::RETRO_ENVIRONMENT_EXEC_MEM_ALLOC,
+            (&mut alloc as *mut raw::retro_exec_mem_alloc).cast::<c_void>(),
+        ) {
+            Some(ExecMemMode::from_raw(alloc.mode))
+        } else {
+            None
+        }
+    }
+
+    /// Allocates `size` bytes of executable memory for generated code
+    /// (`RETRO_ENVIRONMENT_EXEC_MEM_ALLOC`).
+    ///
+    /// Frontends refuse when `exec_mem_mode` is `Unrestricted`: the core then
+    /// allocates its own.
+    pub fn alloc_exec_mem(&mut self, size: usize) -> Option<ExecMemRegion> {
+        if size == 0 {
+            return None;
+        }
+        let mut alloc = raw::retro_exec_mem_alloc {
+            version: EXEC_MEM_ALLOC_VERSION,
+            size,
+            ..Default::default()
+        };
+        if !self.call_env(
+            raw::RETRO_ENVIRONMENT_EXEC_MEM_ALLOC,
+            (&mut alloc as *mut raw::retro_exec_mem_alloc).cast::<c_void>(),
+        ) {
+            return None;
+        }
+        ExecMemRegion::from_raw(&alloc)
+    }
+
+    /// Frees `region` before the game unloads (`RETRO_ENVIRONMENT_EXEC_MEM_FREE`).
+    pub fn free_exec_mem(&mut self, region: ExecMemRegion) -> bool {
+        let mut free = raw::retro_exec_mem_free {
+            rx: region.rx().as_ptr().cast::<c_void>(),
+        };
+        self.call_env(
+            raw::RETRO_ENVIRONMENT_EXEC_MEM_FREE,
+            (&mut free as *mut raw::retro_exec_mem_free).cast::<c_void>(),
+        )
     }
 
     pub fn set_serialization_quirks(

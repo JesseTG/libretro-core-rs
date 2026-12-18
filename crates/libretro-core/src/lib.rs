@@ -83,12 +83,12 @@ pub use input::{
     PointerAxis, PointerIndex, RumbleEffect, RumbleInterface, RumbleStrength, TouchpadIndex,
 };
 pub use memory::{
-    CoreMemory, EmulatedAddress, ExtendedGameInfo, FramebufferMemoryAccess,
-    FramebufferMemoryAccessFlags, FramebufferMemoryType, FramebufferMemoryTypes,
-    MemoryDescriptorAlignment, MemoryDescriptorFlag, MemoryDescriptorFlags,
+    CoreMemory, EmulatedAddress, ExecMemMode, ExecMemRegion, ExtendedGameInfo,
+    FramebufferMemoryAccess, FramebufferMemoryAccessFlags, FramebufferMemoryType,
+    FramebufferMemoryTypes, MemoryDescriptorAlignment, MemoryDescriptorFlag, MemoryDescriptorFlags,
     MemoryDescriptorMinAccessSize, MemoryMapDescriptor, MemoryMapLen, MemoryMapMask,
-    MemoryMapOffset, MemoryRegion, SavestateContext, SerializationQuirk, SerializationQuirks,
-    SoftwareFramebuffer, SoftwareFramebufferRequest,
+    MemoryMapOffset, MemoryRegion, MemoryStatus, SavestateContext, SerializationQuirk,
+    SerializationQuirks, SoftwareFramebuffer, SoftwareFramebufferRequest,
 };
 pub use microphone::{
     Microphone, MicrophoneInterface, MicrophoneParams, MicrophoneRateHz, MicrophoneReadError,
@@ -7918,6 +7918,78 @@ mod tests {
         assert_eq!(env.negotiate_multichannel_audio(), None);
         let runtime = Runtime { state: &mut state };
         assert_eq!(runtime.audio_sample_batch_float(&[[0.5, -0.5]]), 0);
+    }
+
+    #[test]
+    fn memory_status_and_exec_mem_follow_the_frontend() {
+        static MAPPINGS: [u8; 2] = [0; 2];
+        static FREED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+        unsafe extern "C" fn memory_env(command: u32, data: *mut c_void) -> bool {
+            match command {
+                raw::RETRO_ENVIRONMENT_GET_MEMORY_STATUS => {
+                    let status = unsafe { &mut *data.cast::<raw::retro_memory_status>() };
+                    status.free = 1 << 30;
+                    true
+                }
+                raw::RETRO_ENVIRONMENT_EXEC_MEM_ALLOC => {
+                    let alloc = unsafe { &mut *data.cast::<raw::retro_exec_mem_alloc>() };
+                    assert_eq!(alloc.version, 1);
+                    if alloc.size > 1 << 20 {
+                        // RetroArch answers a failed allocation this way.
+                        alloc.mode = raw::RETRO_EXEC_MEM_MODE_UNAVAILABLE;
+                        return true;
+                    }
+                    alloc.mode = raw::RETRO_EXEC_MEM_MODE_DUAL_MAP;
+                    if alloc.size > 0 {
+                        alloc.size = alloc.size.next_multiple_of(4096);
+                        alloc.rx = MAPPINGS.as_ptr().cast_mut().cast::<c_void>();
+                        alloc.rw = MAPPINGS
+                            .as_ptr()
+                            .wrapping_add(1)
+                            .cast_mut()
+                            .cast::<c_void>();
+                    }
+                    true
+                }
+                raw::RETRO_ENVIRONMENT_EXEC_MEM_FREE => {
+                    let free = unsafe { *data.cast::<raw::retro_exec_mem_free>() };
+                    FREED.lock().unwrap().push(free.rx as usize);
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        let mut state = CoreState::default();
+        state.callbacks.environment = Some(memory_env);
+        let mut env = Environment { state: &mut state };
+
+        assert_eq!(
+            env.memory_status(),
+            Some(MemoryStatus {
+                free: Some(1 << 30),
+                total: None,
+            })
+        );
+        assert_eq!(env.exec_mem_mode(), Some(ExecMemMode::DualMap));
+        assert_eq!(env.alloc_exec_mem(0), None);
+        assert_eq!(env.alloc_exec_mem(2 << 20), None);
+        let region = env
+            .alloc_exec_mem(100)
+            .expect("the frontend should allocate");
+        assert_eq!(region.size(), 4096);
+        assert_eq!(region.mode(), ExecMemMode::DualMap);
+        assert_ne!(region.rx(), region.rw());
+        let rx = region.rx().as_ptr() as usize;
+        assert!(env.free_exec_mem(region));
+        assert_eq!(*FREED.lock().unwrap(), vec![rx]);
+
+        state.callbacks.environment = Some(vfs_env);
+        let mut env = Environment { state: &mut state };
+        assert_eq!(env.memory_status(), None);
+        assert_eq!(env.exec_mem_mode(), None);
+        assert_eq!(env.alloc_exec_mem(100), None);
     }
 
     #[test]
