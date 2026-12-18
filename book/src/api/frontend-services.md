@@ -94,6 +94,18 @@ if let Some(sensors) = env.sensor_interface() {
 which axis to read. Reads return `Option<f32>`; `None` means the sensor is
 not enabled or not available.
 
+A controller made of parts, such as a Wii Remote and its Nunchuk, has sensors
+in each. `sensors.subdevice(SensorSubdevice::LEFT_HAND)` returns a copy that
+addresses the part held in the left hand. Only `enable` tells whether the
+frontend has that part's sensor; a frontend without it reads 0.
+
+```rust,ignore
+let nunchuk = sensors.subdevice(SensorSubdevice::LEFT_HAND);
+if nunchuk.enable(port, Sensor::Accelerometer, SensorRateHz::new(100)) {
+    let nx = nunchuk.input(port, SensorInput::AccelerometerX);
+}
+```
+
 ## Microphone
 
 Microphone access is RAII-wrapped. Open the interface, open a stream, read

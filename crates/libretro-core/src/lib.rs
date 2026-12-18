@@ -137,7 +137,7 @@ pub use raw::{
 };
 pub use sensors::{
     LocationInterface, LocationIntervalMeters, LocationIntervalMillis, LocationPosition, Sensor,
-    SensorAction, SensorInput, SensorInterface, SensorRateHz,
+    SensorAction, SensorInput, SensorInterface, SensorRateHz, SensorSubdevice,
 };
 pub use subsystem::{
     SubsystemId, SubsystemInfo, SubsystemMemoryInfo, SubsystemMemoryType, SubsystemRomInfo,
@@ -3768,8 +3768,7 @@ mod tests {
     static CAPTURED_LED_STATES: OnceLock<Mutex<Vec<(i32, i32)>>> = OnceLock::new();
     static CAPTURED_RUMBLE_STATES: OnceLock<Mutex<Vec<(u32, raw::retro_rumble_effect, u16)>>> =
         OnceLock::new();
-    static CAPTURED_SENSOR_STATES: OnceLock<Mutex<Vec<(u32, raw::retro_sensor_action, u32)>>> =
-        OnceLock::new();
+    static CAPTURED_SENSOR_STATES: OnceLock<Mutex<Vec<(u32, u32, u32)>>> = OnceLock::new();
     static CAPTURED_LOCATION_INTERVALS: OnceLock<Mutex<Vec<(u32, u32)>>> = OnceLock::new();
     static CAPTURED_LOCATION_STARTS: OnceLock<Mutex<u32>> = OnceLock::new();
     static CAPTURED_LOCATION_STOPS: OnceLock<Mutex<u32>> = OnceLock::new();
@@ -4889,7 +4888,7 @@ mod tests {
         CAPTURED_RUMBLE_STATES.get_or_init(|| Mutex::new(Vec::new()))
     }
 
-    fn captured_sensor_states() -> &'static Mutex<Vec<(u32, raw::retro_sensor_action, u32)>> {
+    fn captured_sensor_states() -> &'static Mutex<Vec<(u32, u32, u32)>> {
         CAPTURED_SENSOR_STATES.get_or_init(|| Mutex::new(Vec::new()))
     }
 
@@ -5479,16 +5478,12 @@ mod tests {
         strength != 0
     }
 
-    unsafe extern "C" fn capture_sensor_state(
-        port: u32,
-        action: raw::retro_sensor_action,
-        rate: u32,
-    ) -> bool {
+    unsafe extern "C" fn capture_sensor_state(port: u32, action: u32, rate: u32) -> bool {
         captured_sensor_states()
             .lock()
             .expect("sensor state capture mutex poisoned")
             .push((port, action, rate));
-        action != raw::retro_sensor_action::IlluminanceEnable
+        action != raw::retro_sensor_action::IlluminanceEnable as u32
     }
 
     unsafe extern "C" fn capture_sensor_input(port: u32, id: u32) -> f32 {
@@ -7195,6 +7190,12 @@ mod tests {
             sensor_interface.input(2, SensorInput::GyroscopeZ),
             Some(2.5)
         );
+        let nunchuk = sensor_interface.subdevice(SensorSubdevice::LEFT_HAND);
+        assert!(nunchuk.enable(2, Sensor::Accelerometer, SensorRateHz::new(100)));
+        assert_eq!(
+            nunchuk.input(2, SensorInput::GyroscopeZ),
+            Some(2.0 + 0x105 as f32 / 10.0)
+        );
         let location_interface = env
             .location_interface()
             .expect("location interface should be available");
@@ -7313,11 +7314,16 @@ mod tests {
             vec![
                 (
                     2,
-                    raw::retro_sensor_action::AccelerometerEnable,
+                    raw::retro_sensor_action::AccelerometerEnable as u32,
                     SensorRateHz::new(60).as_raw(),
                 ),
-                (2, raw::retro_sensor_action::GyroscopeDisable, 0),
-                (2, raw::retro_sensor_action::IlluminanceEnable, 15),
+                (2, raw::retro_sensor_action::GyroscopeDisable as u32, 0),
+                (2, raw::retro_sensor_action::IlluminanceEnable as u32, 15),
+                (
+                    2,
+                    0x100 | raw::retro_sensor_action::AccelerometerEnable as u32,
+                    100
+                ),
             ]
         );
         assert_eq!(

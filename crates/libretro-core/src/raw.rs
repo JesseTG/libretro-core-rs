@@ -260,6 +260,8 @@ pub const RETRO_SENSOR_GYROSCOPE_X: u32 = 3;
 pub const RETRO_SENSOR_GYROSCOPE_Y: u32 = 4;
 pub const RETRO_SENSOR_GYROSCOPE_Z: u32 = 5;
 pub const RETRO_SENSOR_ILLUMINANCE: u32 = 6;
+pub const RETRO_SENSOR_INDEX_SHIFT: u32 = 8;
+pub const RETRO_SENSOR_INDEX_MASK: u32 = (1 << RETRO_SENSOR_INDEX_SHIFT) - 1;
 pub const RETRO_CAMERA_PLANAR_FULL_RANGE: u32 = 1 << 0;
 pub const RETRO_CAMERA_PLANAR_BT709: u32 = 1 << 1;
 pub const RETRO_SIMD_SSE: u64 = 1 << 0;
@@ -324,8 +326,10 @@ pub type retro_log_printf_t =
 pub type retro_set_led_state_t = Option<unsafe extern "C" fn(led: i32, state: i32)>;
 pub type retro_set_rumble_state_t =
     Option<unsafe extern "C" fn(port: u32, effect: retro_rumble_effect, strength: u16) -> bool>;
+/// `action` is a `retro_sensor_action` that may carry a sub-device index above
+/// `RETRO_SENSOR_INDEX_SHIFT`, which the Rust enum cannot hold.
 pub type retro_set_sensor_state_t =
-    Option<unsafe extern "C" fn(port: u32, action: retro_sensor_action, rate: u32) -> bool>;
+    Option<unsafe extern "C" fn(port: u32, action: u32, rate: u32) -> bool>;
 pub type retro_sensor_get_input_t = Option<unsafe extern "C" fn(port: u32, id: u32) -> f32>;
 pub type retro_location_set_interval_t =
     Option<unsafe extern "C" fn(interval_ms: u32, interval_distance: u32)>;
