@@ -9,6 +9,7 @@
 
 mod audio;
 mod av;
+mod calendar;
 mod callbacks;
 mod camera;
 mod content;
@@ -57,6 +58,7 @@ pub use av::{
     exact_audio_frames_per_video_frame, fixed_system_av_info, game_geometry, silent_stereo_frames,
     silent_stereo_frames_for_video_frame, system_av_info,
 };
+pub use calendar::{CalendarTime, CalendarTimeInterface, CalendarZone};
 pub use callbacks::{
     AudioBufferOccupancy, AudioBufferStatus, AudioCallbackState, CoreProcAddress, FrameTime,
 };
@@ -8809,6 +8811,62 @@ mod tests {
         state.callbacks.environment = Some(vfs_env);
         let mut env = Environment { state: &mut state };
         assert!(env.hw_shared_context_interface().is_none());
+    }
+
+    #[test]
+    fn calendar_clock_reads_times_and_zone_and_honours_a_held_clock() {
+        unsafe extern "C" fn start_time(time: *mut raw::retro_calendar_time) -> bool {
+            let time = unsafe { &mut *time };
+            time.sec = 1_000;
+            time.nsec = 250;
+            time.utc_offset = 3_600;
+            true
+        }
+        unsafe extern "C" fn held_clock(_time: *mut raw::retro_calendar_time) -> bool {
+            false
+        }
+        unsafe extern "C" fn get_zone(zone: *mut raw::retro_calendar_zone) -> bool {
+            let zone = unsafe { &mut *zone };
+            zone.standard_offset = 3_600;
+            for (slot, byte) in zone.name.iter_mut().zip(b"Africa/Lagos\0") {
+                *slot = *byte as _;
+            }
+            true
+        }
+        unsafe extern "C" fn calendar_env(command: u32, data: *mut c_void) -> bool {
+            if command != raw::RETRO_ENVIRONMENT_GET_CALENDAR_TIME_INTERFACE {
+                return false;
+            }
+            let interface = unsafe { &mut *data.cast::<raw::retro_calendar_time_interface>() };
+            if interface.interface_version != raw::RETRO_CALENDAR_TIME_INTERFACE_VERSION {
+                return false;
+            }
+            interface.get_start_time = Some(start_time);
+            interface.get_current_time = Some(held_clock);
+            interface.get_zone = Some(get_zone);
+            true
+        }
+
+        let mut state = CoreState::default();
+        state.callbacks.environment = Some(calendar_env);
+        let mut env = Environment { state: &mut state };
+        let clock = env.calendar_time_interface().expect("a calendar clock");
+        assert_eq!(clock.version(), 1);
+        let start = clock.start_time().expect("a start time");
+        assert_eq!(start.time, UnixTime::new(1_000, 250));
+        assert_eq!(start.local(), UnixTime::new(4_600, 250));
+        assert_eq!(clock.current_time(), None);
+        assert_eq!(
+            clock.zone(),
+            Some(CalendarZone {
+                standard_offset: 3_600,
+                name: Some("Africa/Lagos".to_owned()),
+            })
+        );
+
+        state.callbacks.environment = Some(vfs_env);
+        let mut env = Environment { state: &mut state };
+        assert!(env.calendar_time_interface().is_none());
     }
 
     #[test]

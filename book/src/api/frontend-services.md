@@ -358,6 +358,26 @@ let av = env.audio_video_enable();   // selective frame skip
 Use them to choose conservative paths when the frontend is fast-forwarding
 or running on low battery, and to load locale-aware UI strings.
 
+## Calendar Clock
+
+A core that emulates a real-time clock seeds it from the frontend's
+calendar, which need not match the host's: a frontend may offset it or hold
+it fixed.
+
+```rust,ignore
+let clock = env.calendar_time_interface();
+let start = clock.and_then(|clock| clock.start_time());
+self.rtc = start.map_or(UnixTime::EPOCH, |start| start.local());
+```
+
+Read the start time once at load, advance it by emulated time, and keep it in
+savestates, so netplay peers and replays see the same clock. After loading a
+savestate, use the clock stored there. `current_time` is `None` while the
+frontend holds the clock fixed. Read it at load, reset, save-data writes, or
+between frames to correct drift, never on every clock register read.
+`zone` gives the standard offset and, when known, the IANA zone name. The
+interface works on any thread while content is loaded.
+
 ## HDR and Display Metadata
 
 `Environment::hdr_metadata` reports how the frontend presents frames. A core

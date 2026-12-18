@@ -198,6 +198,7 @@ pub const RETRO_ENVIRONMENT_GET_HW_SHARED_CONTEXT_INTERFACE: u32 =
     104 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME: u32 = 105 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_EXECUTION_PHASE: u32 = 106 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_CALENDAR_TIME_INTERFACE: u32 = 107 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_VIDEO_SCREEN_BUFFER: u32 = 108 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 
 pub const RETRO_AV_ENABLE_VIDEO: u32 = 1 << 0;
@@ -363,6 +364,7 @@ pub const RETRO_HW_UPSCALER_HDR: u32 = 1 << 2;
 pub const RETRO_HW_UPSCALER_RESET: u32 = 1 << 3;
 pub const RETRO_HW_UPSCALER_MV_OUTPUT_RES: u32 = 1 << 4;
 pub const RETRO_HW_SHARED_CONTEXT_INTERFACE_VERSION: u32 = 1;
+pub const RETRO_CALENDAR_TIME_INTERFACE_VERSION: u32 = 1;
 pub const RETRO_AUDIO_SPEAKER_FRONT_LEFT: u32 = 0x001;
 pub const RETRO_AUDIO_SPEAKER_FRONT_RIGHT: u32 = 0x002;
 pub const RETRO_AUDIO_SPEAKER_FRONT_CENTER: u32 = 0x004;
@@ -1985,6 +1987,47 @@ pub struct retro_hw_shared_context_interface {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
+pub struct retro_calendar_time {
+    pub sec: i64,
+    pub nsec: i32,
+    pub utc_offset: i32,
+}
+
+pub type retro_calendar_get_start_time_t =
+    Option<unsafe extern "C" fn(time: *mut retro_calendar_time) -> bool>;
+pub type retro_calendar_get_current_time_t =
+    Option<unsafe extern "C" fn(time: *mut retro_calendar_time) -> bool>;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct retro_calendar_zone {
+    pub standard_offset: i32,
+    pub name: [c_char; 64],
+}
+
+impl Default for retro_calendar_zone {
+    fn default() -> Self {
+        Self {
+            standard_offset: 0,
+            name: [0; 64],
+        }
+    }
+}
+
+pub type retro_calendar_get_zone_t =
+    Option<unsafe extern "C" fn(zone: *mut retro_calendar_zone) -> bool>;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct retro_calendar_time_interface {
+    pub interface_version: u32,
+    pub get_start_time: retro_calendar_get_start_time_t,
+    pub get_current_time: retro_calendar_get_current_time_t,
+    pub get_zone: retro_calendar_get_zone_t,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct retro_system_av_info {
     pub geometry: retro_game_geometry,
     pub timing: retro_system_timing,
@@ -2937,6 +2980,24 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_hw_shared_context_interface, make_current) == 8);
     assert!(std::mem::offset_of!(retro_hw_shared_context_interface, destroy) == 12);
 
+    assert!(std::mem::size_of::<retro_calendar_time>() == 16);
+    assert!(std::mem::align_of::<retro_calendar_time>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_calendar_time, sec) == 0);
+    assert!(std::mem::offset_of!(retro_calendar_time, nsec) == 8);
+    assert!(std::mem::offset_of!(retro_calendar_time, utc_offset) == 12);
+
+    assert!(std::mem::size_of::<retro_calendar_zone>() == 68);
+    assert!(std::mem::align_of::<retro_calendar_zone>() == 4);
+    assert!(std::mem::offset_of!(retro_calendar_zone, standard_offset) == 0);
+    assert!(std::mem::offset_of!(retro_calendar_zone, name) == 4);
+
+    assert!(std::mem::size_of::<retro_calendar_time_interface>() == 16);
+    assert!(std::mem::align_of::<retro_calendar_time_interface>() == 4);
+    assert!(std::mem::offset_of!(retro_calendar_time_interface, interface_version) == 0);
+    assert!(std::mem::offset_of!(retro_calendar_time_interface, get_start_time) == 4);
+    assert!(std::mem::offset_of!(retro_calendar_time_interface, get_current_time) == 8);
+    assert!(std::mem::offset_of!(retro_calendar_time_interface, get_zone) == 12);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -3772,6 +3833,24 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_hw_shared_context_interface, make_current) == 8);
     assert!(std::mem::offset_of!(retro_hw_shared_context_interface, destroy) == 12);
 
+    assert!(std::mem::size_of::<retro_calendar_time>() == 16);
+    assert!(std::mem::align_of::<retro_calendar_time>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_calendar_time, sec) == 0);
+    assert!(std::mem::offset_of!(retro_calendar_time, nsec) == 8);
+    assert!(std::mem::offset_of!(retro_calendar_time, utc_offset) == 12);
+
+    assert!(std::mem::size_of::<retro_calendar_zone>() == 68);
+    assert!(std::mem::align_of::<retro_calendar_zone>() == 4);
+    assert!(std::mem::offset_of!(retro_calendar_zone, standard_offset) == 0);
+    assert!(std::mem::offset_of!(retro_calendar_zone, name) == 4);
+
+    assert!(std::mem::size_of::<retro_calendar_time_interface>() == 16);
+    assert!(std::mem::align_of::<retro_calendar_time_interface>() == 4);
+    assert!(std::mem::offset_of!(retro_calendar_time_interface, interface_version) == 0);
+    assert!(std::mem::offset_of!(retro_calendar_time_interface, get_start_time) == 4);
+    assert!(std::mem::offset_of!(retro_calendar_time_interface, get_current_time) == 8);
+    assert!(std::mem::offset_of!(retro_calendar_time_interface, get_zone) == 12);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -4492,6 +4571,24 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_hw_shared_context_interface, create) == 8);
     assert!(std::mem::offset_of!(retro_hw_shared_context_interface, make_current) == 16);
     assert!(std::mem::offset_of!(retro_hw_shared_context_interface, destroy) == 24);
+
+    assert!(std::mem::size_of::<retro_calendar_time>() == 16);
+    assert!(std::mem::align_of::<retro_calendar_time>() == 8);
+    assert!(std::mem::offset_of!(retro_calendar_time, sec) == 0);
+    assert!(std::mem::offset_of!(retro_calendar_time, nsec) == 8);
+    assert!(std::mem::offset_of!(retro_calendar_time, utc_offset) == 12);
+
+    assert!(std::mem::size_of::<retro_calendar_zone>() == 68);
+    assert!(std::mem::align_of::<retro_calendar_zone>() == 4);
+    assert!(std::mem::offset_of!(retro_calendar_zone, standard_offset) == 0);
+    assert!(std::mem::offset_of!(retro_calendar_zone, name) == 4);
+
+    assert!(std::mem::size_of::<retro_calendar_time_interface>() == 32);
+    assert!(std::mem::align_of::<retro_calendar_time_interface>() == 8);
+    assert!(std::mem::offset_of!(retro_calendar_time_interface, interface_version) == 0);
+    assert!(std::mem::offset_of!(retro_calendar_time_interface, get_start_time) == 8);
+    assert!(std::mem::offset_of!(retro_calendar_time_interface, get_current_time) == 16);
+    assert!(std::mem::offset_of!(retro_calendar_time_interface, get_zone) == 24);
 
     assert!(std::mem::size_of::<retro_variable>() == 16);
     assert!(std::mem::align_of::<retro_variable>() == 8);
