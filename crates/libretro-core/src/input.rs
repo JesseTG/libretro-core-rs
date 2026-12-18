@@ -1,6 +1,6 @@
 //! Typed input devices, descriptors, polling IDs, and input-side services.
 //!
-//! Joypad, analog, mouse, pointer, and lightgun input are polled through
+//! Joypad, analog, mouse, pointer, touchpad, and lightgun input are polled through
 //! `Runtime`; keyboard input is delivered as `KeyboardEvent` when registered
 //! through `CoreEventConfig`.
 
@@ -820,6 +820,12 @@ impl From<PointerIndex> for InputDescriptorIndex {
     }
 }
 
+impl From<TouchpadIndex> for InputDescriptorIndex {
+    fn from(index: TouchpadIndex) -> Self {
+        Self::new(index.as_raw())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct InputDescriptorId(u32);
 
@@ -959,6 +965,15 @@ impl InputDescriptor {
         Self::new(port, ControllerDevice::Pointer, index, id, description)
     }
 
+    pub fn touchpad(
+        port: impl Into<InputPort>,
+        index: impl Into<InputDescriptorIndex>,
+        id: impl Into<InputDescriptorId>,
+        description: impl Into<String>,
+    ) -> Self {
+        Self::new(port, ControllerDevice::Touchpad, index, id, description)
+    }
+
     pub fn lightgun(
         port: impl Into<InputPort>,
         id: impl Into<InputDescriptorId>,
@@ -1018,6 +1033,49 @@ impl PointerIndex {
 impl From<u32> for PointerIndex {
     fn from(index: u32) -> Self {
         Self::new(index)
+    }
+}
+
+/// A finger on one of a port's touchpads, encoded as the touchpad times 16 plus
+/// the finger. Fingers count those on the surface: 0 is the first one down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TouchpadIndex(u32);
+
+impl TouchpadIndex {
+    pub const FINGERS_PER_TOUCHPAD: u32 = 16;
+
+    /// Returns `None` when `finger` is 16 or more, or the index overflows.
+    pub const fn new(touchpad: u32, finger: u32) -> Option<Self> {
+        if finger >= Self::FINGERS_PER_TOUCHPAD {
+            return None;
+        }
+        match touchpad.checked_mul(Self::FINGERS_PER_TOUCHPAD) {
+            Some(first) => Some(Self(first + finger)),
+            None => None,
+        }
+    }
+
+    pub const fn from_raw(index: u32) -> Self {
+        Self(index)
+    }
+
+    pub const fn touchpad(self) -> u32 {
+        self.0 / Self::FINGERS_PER_TOUCHPAD
+    }
+
+    pub const fn finger(self) -> u32 {
+        self.0 % Self::FINGERS_PER_TOUCHPAD
+    }
+
+    pub const fn as_raw(self) -> u32 {
+        self.0
+    }
+}
+
+/// Reads `index` as a raw index, so on a port's first touchpad it is the finger.
+impl From<u32> for TouchpadIndex {
+    fn from(index: u32) -> Self {
+        Self::from_raw(index)
     }
 }
 
@@ -1407,6 +1465,22 @@ mod tests {
         for device in devices {
             assert_eq!(ControllerDevice::from_raw(device.as_raw()), device);
         }
+    }
+
+    #[test]
+    fn touchpad_indices_put_sixteen_fingers_on_each_touchpad() {
+        let second = TouchpadIndex::new(1, 2).expect("finger 2 should fit");
+
+        assert_eq!(second.as_raw(), 18);
+        assert_eq!((second.touchpad(), second.finger()), (1, 2));
+        assert_eq!(TouchpadIndex::from(3), TouchpadIndex::new(0, 3).unwrap());
+        assert_eq!(TouchpadIndex::new(0, 16), None);
+        assert_eq!(
+            TouchpadIndex::new(u32::MAX / 16, 15).unwrap().as_raw(),
+            u32::MAX
+        );
+        assert_eq!(TouchpadIndex::new(u32::MAX / 16 + 1, 0), None);
+        assert_eq!(InputDescriptorIndex::from(second).as_raw(), 18);
     }
 
     #[test]

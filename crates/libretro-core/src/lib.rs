@@ -76,7 +76,7 @@ pub use input::{
     InputDeviceCapabilities, InputDeviceCapability, InputPort, JoypadButton, JoypadButtonSet,
     KeyboardCharacter, KeyboardEvent, KeyboardKey, KeyboardModifier, KeyboardModifiers, LedIndex,
     LedInterface, LedState, LightgunAxis, LightgunButton, MouseAxis, MouseButton, MouseWheel,
-    PointerAxis, PointerIndex, RumbleEffect, RumbleInterface, RumbleStrength,
+    PointerAxis, PointerIndex, RumbleEffect, RumbleInterface, RumbleStrength, TouchpadIndex,
 };
 pub use memory::{
     CoreMemory, EmulatedAddress, ExtendedGameInfo, FramebufferMemoryAccess,
@@ -1815,6 +1815,46 @@ impl<'a> Runtime<'a> {
             index.into().as_raw(),
             input::pointer_is_offscreen_id(),
         ) != 0
+    }
+
+    pub fn touchpad_axis(
+        &self,
+        port: impl Into<InputPort>,
+        index: impl Into<TouchpadIndex>,
+        axis: PointerAxis,
+    ) -> i16 {
+        self.input_state_raw(
+            port.into(),
+            ControllerDevice::Touchpad,
+            index.into().as_raw(),
+            axis.as_raw(),
+        )
+    }
+
+    pub fn touchpad_pressed(
+        &self,
+        port: impl Into<InputPort>,
+        index: impl Into<TouchpadIndex>,
+    ) -> bool {
+        self.input_state_raw(
+            port.into(),
+            ControllerDevice::Touchpad,
+            index.into().as_raw(),
+            input::pointer_pressed_id(),
+        ) != 0
+    }
+
+    /// Returns how many fingers are on the port's `touchpad`, counting from 0.
+    pub fn touchpad_count(&self, port: impl Into<InputPort>, touchpad: u32) -> i16 {
+        let Some(index) = TouchpadIndex::new(touchpad, 0) else {
+            return 0;
+        };
+        self.input_state_raw(
+            port.into(),
+            ControllerDevice::Touchpad,
+            index.as_raw(),
+            input::pointer_count_id(),
+        )
     }
 
     pub fn lightgun_axis(&self, port: impl Into<InputPort>, axis: LightgunAxis) -> i16 {
@@ -5410,6 +5450,9 @@ mod tests {
             (RETRO_DEVICE_POINTER, 1, RETRO_DEVICE_ID_POINTER_PRESSED) => 1,
             (RETRO_DEVICE_POINTER, 0, raw::RETRO_DEVICE_ID_POINTER_COUNT) => 2,
             (RETRO_DEVICE_POINTER, 1, raw::RETRO_DEVICE_ID_POINTER_IS_OFFSCREEN) => 1,
+            (RETRO_DEVICE_TOUCHPAD, 17, raw::RETRO_DEVICE_ID_POINTER_X) => 512,
+            (RETRO_DEVICE_TOUCHPAD, 17, RETRO_DEVICE_ID_POINTER_PRESSED) => 1,
+            (RETRO_DEVICE_TOUCHPAD, 16, raw::RETRO_DEVICE_ID_POINTER_COUNT) => 2,
             (RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X) => 99,
             (RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_TRIGGER) => 1,
             (RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN) => 1,
@@ -9348,6 +9391,12 @@ mod tests {
         assert!(runtime.pointer_pressed(0, 1));
         assert_eq!(runtime.pointer_count(0), 2);
         assert!(runtime.pointer_is_offscreen(0, 1));
+        let second_finger = TouchpadIndex::new(1, 1).expect("finger 1 should fit");
+        assert_eq!(runtime.touchpad_axis(0, second_finger, PointerAxis::X), 512);
+        assert!(runtime.touchpad_pressed(0, second_finger));
+        assert!(!runtime.touchpad_pressed(0, 1));
+        assert_eq!(runtime.touchpad_count(0, 1), 2);
+        assert_eq!(runtime.touchpad_count(0, u32::MAX), 0);
         assert_eq!(runtime.lightgun_axis(0, LightgunAxis::ScreenX), 99);
         assert!(runtime.lightgun_button_pressed(0, LightgunButton::Trigger));
         assert!(runtime.lightgun_is_offscreen(0));
@@ -9374,6 +9423,14 @@ mod tests {
             index: 0,
             id: RETRO_DEVICE_ID_LIGHTGUN_TRIGGER,
         }));
+        // The overflowing touchpad_count never reaches the frontend.
+        assert_eq!(
+            captured
+                .iter()
+                .filter(|query| query.device == RETRO_DEVICE_TOUCHPAD)
+                .count(),
+            4
+        );
     }
 
     #[test]

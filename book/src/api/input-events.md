@@ -42,11 +42,12 @@ if buttons.contains(JoypadButton::Left) {
 Use `Environment::input_device_capabilities` during environment negotiation when
 the core wants to tailor setup to devices the frontend reports. Keep the normal
 runtime path typed and simple: poll once, then read joypad, analog, mouse,
-pointer, or lightgun state.
+pointer, touchpad, or lightgun state.
 
 Mouse axes are relative deltas. Pointer and modern lightgun axes are absolute
-screen-space values. Analog, pointer, and lightgun helpers return libretro-space
-raw values, so normalize them only when the core owns the policy.
+screen-space values; touchpad axes span the touchpad's surface. Analog, pointer,
+touchpad, and lightgun helpers return libretro-space raw values, so normalize
+them only when the core owns the policy.
 
 Use `Environment::set_input_descriptors` to label controls and
 `Environment::set_controller_info` to advertise selectable controller types.
