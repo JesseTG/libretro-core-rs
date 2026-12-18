@@ -36,9 +36,18 @@ total=691
   sensor, camera, and location interface helpers, subsystem and disk-control
   descriptors, microphone input, MIDI I/O, netpacket session/callback helpers,
   hardware render interface/context-negotiation helpers, core-options
-  registration/update helpers, and VFS file/directory operations.
+  registration/update helpers, VFS file/directory operations through VFS v7
+  with authorized locations, planar camera frames, controller touchpads,
+  sensor sub-devices, float and multichannel audio, memory status and
+  executable memory, managed savestates and the execution phase, HDR and
+  display metadata, video views and screens, VR poses, H.264 decoding, the
+  temporal upscaler, shared OpenGL contexts, the calendar clock, and links
+  between consoles.
 - Every currently tracked `libretro.h` item has an ergonomic typed wrapper or
-  is an internal ABI detail behind one.
+  is an internal ABI detail behind one, except
+  `RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS_2` and
+  `RETRO_LINK_SAVE_IN_ADVANCE`, which stay raw-only for the reasons their
+  categories give.
 - ABI-shaped exports remain behind the `export_core!` and `__private`
   boundaries; normal core-author workflows use typed wrappers.
 
