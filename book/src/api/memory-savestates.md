@@ -118,18 +118,23 @@ through serialization quirks (next section).
 
 ## Savestate Context and Quirks
 
-Savestates serve four different scenarios in libretro frontends, and not
-all of them want identical behavior. `Environment::savestate_context()`
-tells the core which scenario is active:
+Savestates serve several scenarios in libretro frontends, and not all of them
+want identical behavior. To tell them apart, implement `serialize_size_for`,
+`serialize_for`, and `unserialize_for` instead of the three methods above.
+They receive the context the frontend reports, or `Normal` when it reports
+none, and default to the context-free methods:
 
 ```rust,ignore
-let mut env = runtime.environment();
-match env.savestate_context() {
-    Some(SavestateContext::RunaheadSameInstance) => self.fast_serialize(),
-    Some(SavestateContext::RollbackNetplay) => self.netplay_serialize(),
-    _ => self.standard_serialize(),
+fn serialize_for(&self, context: SavestateContext, data: &mut [u8]) -> bool {
+    match context {
+        SavestateContext::RunaheadSameInstance => self.fast_serialize(data),
+        SavestateContext::RollbackNetplay => self.netplay_serialize(data),
+        _ => self.standard_serialize(data),
+    }
 }
 ```
+
+Outside these calls, `Environment::savestate_context()` reads the same value.
 
 `SavestateContext` variants: `Normal`, `RunaheadSameInstance`,
 `RunaheadSameBinary`, `RollbackNetplay`, `SameInstanceManaged`,
@@ -156,10 +161,10 @@ frontend accepted — useful when negotiating with older frontends.
 ## Managed Savestates
 
 A core that sets a savestate release callback lets the frontend keep states
-that never leave the core instance. The frontend reports
-`SameInstanceManaged` as the savestate context while it saves and loads them,
-so they may refer to the core's own resources, such as GPU objects, instead of
-copying them:
+that never leave the core instance. `serialize_size_for`, `serialize_for`, and
+`unserialize_for` receive `SavestateContext::SameInstanceManaged` for them, so
+those states may refer to the core's own resources, such as GPU objects,
+instead of copying them:
 
 ```rust,ignore
 fn configure_events(&mut self, events: &mut CoreEventConfig<Self>) {

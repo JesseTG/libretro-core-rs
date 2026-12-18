@@ -1023,6 +1023,22 @@ pub trait Core: Any + Send + 'static {
     fn unserialize(&mut self, _data: &[u8]) -> bool {
         false
     }
+    /// `serialize_size` for a state saved in `context`, which is what
+    /// `RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT` reports, or `Normal` if the
+    /// frontend reports nothing. Defaults to `serialize_size`.
+    fn serialize_size_for(&self, _context: SavestateContext) -> usize {
+        self.serialize_size()
+    }
+    /// `serialize` in `context`; see `serialize_size_for`. Defaults to
+    /// `serialize`.
+    fn serialize_for(&self, _context: SavestateContext, data: &mut [u8]) -> bool {
+        self.serialize(data)
+    }
+    /// `unserialize` in `context`; see `serialize_size_for`. Defaults to
+    /// `unserialize`.
+    fn unserialize_for(&mut self, _context: SavestateContext, data: &[u8]) -> bool {
+        self.unserialize(data)
+    }
     fn cheat_reset(&mut self) {}
     fn cheat_set(&mut self, _index: CheatIndex, _enabled: bool, _code: Option<CheatCode<'_>>) {}
     fn region(&self) -> Region {
@@ -2420,7 +2436,8 @@ pub mod __private {
     pub fn retro_serialize_size() -> usize {
         with_state("retro_serialize_size", 0, |state| {
             catch_state_callback(state, "retro_serialize_size", 0, |state| {
-                state.with_core(|core, _| core.serialize_size())
+                let context = savestate_context_or_normal(state);
+                state.with_core(|core, _| core.serialize_size_for(context))
             })
         })
     }
@@ -2434,7 +2451,8 @@ pub mod __private {
             // SAFETY: Caller provided a writable buffer of `len` bytes.
             let buffer = unsafe { std::slice::from_raw_parts_mut(data.cast::<u8>(), len) };
             catch_state_callback(state, "retro_serialize", false, |state| {
-                state.with_core(|core, _| core.serialize(buffer))
+                let context = savestate_context_or_normal(state);
+                state.with_core(|core, _| core.serialize_for(context, buffer))
             })
         })
     }
@@ -2448,7 +2466,8 @@ pub mod __private {
             // SAFETY: Caller provided a readable buffer of `len` bytes.
             let buffer = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), len) };
             catch_state_callback(state, "retro_unserialize", false, |state| {
-                state.with_core(|core, _| core.unserialize(buffer))
+                let context = savestate_context_or_normal(state);
+                state.with_core(|core, _| core.unserialize_for(context, buffer))
             })
         })
     }
@@ -2858,6 +2877,14 @@ fn send_system_av_info_request(request: SystemAvInfoRequest) {
             });
         });
     });
+}
+
+/// The context for `Core::serialize_size_for` and its siblings. `Normal`, the
+/// strictest, when the frontend reports none.
+fn savestate_context_or_normal(state: &mut CoreState) -> SavestateContext {
+    Environment { state }
+        .savestate_context()
+        .unwrap_or_default()
 }
 
 impl CoreState {
@@ -8111,6 +8138,135 @@ mod tests {
 
         let phase = with_test_state(|state| Environment { state }.execution_phase());
         assert_eq!(phase, Some(ExecutionPhase::Replay));
+
+        clear_global_test_core();
+    }
+
+    #[test]
+    fn serialization_receives_the_frontend_savestate_context() {
+        static CONTEXT: Mutex<Option<i32>> = Mutex::new(None);
+
+        unsafe extern "C" fn context_env(command: u32, data: *mut c_void) -> bool {
+            match (command, *CONTEXT.lock().unwrap()) {
+                (raw::RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, Some(context)) => {
+                    unsafe { *data.cast::<i32>() = context };
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        struct ContextRecordingCore {
+            contexts: Arc<Mutex<Vec<(&'static str, SavestateContext)>>>,
+        }
+
+        impl ContextRecordingCore {
+            fn record(&self, call: &'static str, context: SavestateContext) {
+                self.contexts.lock().unwrap().push((call, context));
+            }
+        }
+
+        impl Core for ContextRecordingCore {
+            fn system_info(&self) -> SystemInfo {
+                SystemInfo::new("savestate-context-test-core", "0.0.0")
+            }
+
+            fn av_info(&self) -> SystemAvInfo {
+                SystemAvInfo::default()
+            }
+
+            fn run(&mut self, _runtime: &mut Runtime<'_>) {}
+
+            fn serialize_size_for(&self, context: SavestateContext) -> usize {
+                self.record("size", context);
+                4
+            }
+
+            fn serialize_for(&self, context: SavestateContext, data: &mut [u8]) -> bool {
+                self.record("save", context);
+                data.fill(7);
+                true
+            }
+
+            fn unserialize_for(&mut self, context: SavestateContext, data: &[u8]) -> bool {
+                self.record("load", context);
+                data == [7; 4]
+            }
+        }
+
+        let _guard = serial_test_guard();
+        let contexts = Arc::new(Mutex::new(Vec::new()));
+        install_global_test_core(ContextRecordingCore {
+            contexts: Arc::clone(&contexts),
+        });
+        __private::retro_set_environment(Some(context_env));
+
+        *CONTEXT.lock().unwrap() = Some(SavestateContext::SameInstanceManaged.as_raw());
+        let mut state = vec![0u8; __private::retro_serialize_size()];
+        assert!(__private::retro_serialize(
+            state.as_mut_ptr().cast::<c_void>(),
+            state.len()
+        ));
+        *CONTEXT.lock().unwrap() = None;
+        assert!(__private::retro_unserialize(
+            state.as_ptr().cast::<c_void>(),
+            state.len()
+        ));
+
+        assert_eq!(
+            *contexts.lock().unwrap(),
+            vec![
+                ("size", SavestateContext::SameInstanceManaged),
+                ("save", SavestateContext::SameInstanceManaged),
+                ("load", SavestateContext::Normal),
+            ]
+        );
+
+        clear_global_test_core();
+    }
+
+    #[test]
+    fn context_free_serialization_still_answers() {
+        struct ContextFreeCore;
+
+        impl Core for ContextFreeCore {
+            fn system_info(&self) -> SystemInfo {
+                SystemInfo::new("context-free-test-core", "0.0.0")
+            }
+
+            fn av_info(&self) -> SystemAvInfo {
+                SystemAvInfo::default()
+            }
+
+            fn run(&mut self, _runtime: &mut Runtime<'_>) {}
+
+            fn serialize_size(&self) -> usize {
+                2
+            }
+
+            fn serialize(&self, data: &mut [u8]) -> bool {
+                data.copy_from_slice(&[1, 2]);
+                true
+            }
+
+            fn unserialize(&mut self, data: &[u8]) -> bool {
+                data == [1, 2]
+            }
+        }
+
+        let _guard = serial_test_guard();
+        install_global_test_core(ContextFreeCore);
+
+        let mut state = vec![0u8; __private::retro_serialize_size()];
+        assert!(__private::retro_serialize(
+            state.as_mut_ptr().cast::<c_void>(),
+            state.len()
+        ));
+        assert_eq!(state, [1, 2]);
+        assert!(__private::retro_unserialize(
+            state.as_ptr().cast::<c_void>(),
+            state.len()
+        ));
 
         clear_global_test_core();
     }
