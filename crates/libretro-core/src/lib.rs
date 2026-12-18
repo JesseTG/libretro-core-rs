@@ -169,7 +169,11 @@ pub use video_views::{
     VideoScreenState, VideoView, VideoViewEye, VideoViews, VideoViewsAccepted, VideoViewsStatus,
     VideoViewsStatusFlags,
 };
-pub use vr::VrReferenceSpace;
+pub use vr::{
+    VrControllerPoses, VrEyeState, VrFov, VrFrameEvent, VrFrameEvents, VrFrameState, VrHand,
+    VrHandJoint, VrHandJointSource, VrHandJointState, VrHandJoints, VrHeadPose, VrPose,
+    VrReferenceSpace,
+};
 
 type CoreFactory = fn() -> CoreBundle;
 
@@ -8358,6 +8362,71 @@ mod tests {
             env.video_screen_buffer(0, 2, 2, VideoScreenFormat::Xrgb8888)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn vr_queries_read_the_frontend_sample() {
+        unsafe extern "C" fn vr_env(command: u32, data: *mut c_void) -> bool {
+            match command {
+                raw::RETRO_ENVIRONMENT_GET_VR_FRAME_STATE => {
+                    let state = unsafe { &mut *data.cast::<raw::retro_vr_frame_state>() };
+                    state.eyes[0].position = [-0.032, 1.6, 0.0];
+                    state.eyes[1].fov_tan = [1.0, 0.9, 0.8, 1.1];
+                    state.flags = raw::RETRO_VR_FRAME_RECENTERED;
+                    true
+                }
+                raw::RETRO_ENVIRONMENT_GET_VR_HEAD_POSE => {
+                    let pose = unsafe { &mut *data.cast::<raw::retro_vr_head_pose>() };
+                    pose.orientation = [0.0, 0.0, 0.0, 1.0];
+                    pose.flags = raw::RETRO_VR_HEAD_POSE_ORIENTATION_VALID;
+                    true
+                }
+                raw::RETRO_ENVIRONMENT_GET_VR_CONTROLLER_POSES => {
+                    let poses = unsafe { &mut *data.cast::<raw::retro_vr_controller_poses>() };
+                    let left = &mut poses.hands[0];
+                    left.interaction_profile =
+                        c"/interaction_profiles/htc/vive_controller".as_ptr();
+                    left.flags = raw::RETRO_VR_HAND_ACTIVE;
+                    left.grip.position = [-0.2, 1.0, -0.3];
+                    left.grip.flags =
+                        raw::RETRO_VR_POSE_POSITION_VALID | raw::RETRO_VR_POSE_POSITION_TRACKED;
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        let mut state = CoreState::default();
+        state.callbacks.environment = Some(vr_env);
+        let mut env = Environment { state: &mut state };
+
+        let frame = env.vr_frame_state().expect("the frontend should answer");
+        assert_eq!(frame.events, VrFrameEvent::Recentered);
+        assert_eq!(frame.left.position, [-0.032, 1.6, 0.0]);
+        assert_eq!(frame.right.fov.down, 1.1);
+
+        let head = env.vr_head_pose().expect("the frontend should answer");
+        assert_eq!(head.orientation, Some([0.0, 0.0, 0.0, 1.0]));
+        assert_eq!(head.position, None);
+
+        let hands = env
+            .vr_controller_poses()
+            .expect("the frontend should answer");
+        let left = hands.left.expect("left hand is active");
+        assert_eq!(
+            left.interaction_profile.as_deref(),
+            Some("/interaction_profiles/htc/vive_controller")
+        );
+        assert_eq!(left.grip.position, Some([-0.2, 1.0, -0.3]));
+        assert!(left.grip.position_tracked);
+        assert_eq!(left.joints, None);
+        assert_eq!(hands.right, None);
+
+        state.callbacks.environment = Some(vfs_env);
+        let mut env = Environment { state: &mut state };
+        assert_eq!(env.vr_frame_state(), None);
+        assert_eq!(env.vr_head_pose(), None);
+        assert_eq!(env.vr_controller_poses(), None);
     }
 
     #[test]

@@ -186,6 +186,9 @@ pub const RETRO_ENVIRONMENT_GET_VFS_AUTHORIZED_LOCATIONS: u32 = 93 | RETRO_ENVIR
 pub const RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_MULTI: u32 = 94 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_SET_VIDEO_VIEWS: u32 = 95 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_VIDEO_VIEWS_STATUS: u32 = 96 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_VR_FRAME_STATE: u32 = 97 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_VR_HEAD_POSE: u32 = 98 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_VR_CONTROLLER_POSES: u32 = 100 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_HDR_METADATA: u32 = 101 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_DISPLAY_METADATA: u32 = 102 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME: u32 = 105 | RETRO_ENVIRONMENT_EXPERIMENTAL;
@@ -323,6 +326,25 @@ pub const RETRO_VIDEO_SCREEN_BLEND_ADD: u32 = 1;
 pub const RETRO_VIDEO_SCREEN_BLEND_MULTIPLY: u32 = 2;
 pub const RETRO_VIDEO_SCREEN_BLEND_NONE: u32 = 3;
 pub const RETRO_VIDEO_SCREEN_FORMAT_ARGB8888: u32 = 0x100;
+pub const RETRO_VR_FRAME_RECENTERED: u32 = 1 << 0;
+pub const RETRO_VR_FRAME_TARGET_RESIZED: u32 = 1 << 1;
+pub const RETRO_VR_HEAD_POSE_POSITION_VALID: u32 = 1 << 0;
+pub const RETRO_VR_HEAD_POSE_ORIENTATION_VALID: u32 = 1 << 1;
+pub const RETRO_VR_HEAD_POSE_VELOCITY_VALID: u32 = 1 << 2;
+pub const RETRO_VR_POSE_ORIENTATION_VALID: u32 = 1 << 0;
+pub const RETRO_VR_POSE_POSITION_VALID: u32 = 1 << 1;
+pub const RETRO_VR_POSE_ORIENTATION_TRACKED: u32 = 1 << 2;
+pub const RETRO_VR_POSE_POSITION_TRACKED: u32 = 1 << 3;
+pub const RETRO_VR_POSE_LINEAR_VELOCITY_VALID: u32 = 1 << 4;
+pub const RETRO_VR_POSE_ANGULAR_VELOCITY_VALID: u32 = 1 << 5;
+pub const RETRO_VR_HAND_ACTIVE: u32 = 1 << 0;
+pub const RETRO_VR_HAND_JOINTS: u32 = 1 << 1;
+pub const RETRO_VR_HAND_JOINTS_OPTICAL: u32 = 1 << 2;
+pub const RETRO_VR_HAND_JOINTS_CONTROLLER: u32 = 1 << 3;
+/// `RETRO_VR_HAND_COUNT` of `enum retro_vr_hand`.
+pub const RETRO_VR_HAND_COUNT: usize = 2;
+/// `RETRO_VR_HAND_JOINT_COUNT` of `enum retro_vr_hand_joint`.
+pub const RETRO_VR_HAND_JOINT_COUNT: usize = 26;
 pub const RETRO_AUDIO_SPEAKER_FRONT_LEFT: u32 = 0x001;
 pub const RETRO_AUDIO_SPEAKER_FRONT_RIGHT: u32 = 0x002;
 pub const RETRO_AUDIO_SPEAKER_FRONT_CENTER: u32 = 0x004;
@@ -1691,6 +1713,78 @@ impl Default for retro_video_screen_buffer {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
+pub struct retro_vr_eye_state {
+    pub position: [f32; 3],
+    pub orientation: [f32; 4],
+    pub fov_tan: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct retro_vr_frame_state {
+    pub eyes: [retro_vr_eye_state; 2],
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct retro_vr_head_pose {
+    pub position: [f32; 3],
+    pub orientation: [f32; 4],
+    pub linear_velocity: [f32; 3],
+    pub angular_velocity: [f32; 3],
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct retro_vr_pose {
+    pub position: [f32; 3],
+    pub orientation: [f32; 4],
+    pub linear_velocity: [f32; 3],
+    pub angular_velocity: [f32; 3],
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct retro_vr_hand_joint_state {
+    pub pose: retro_vr_pose,
+    pub radius: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct retro_vr_hand_state {
+    pub interaction_profile: *const c_char,
+    pub flags: u32,
+    pub grip: retro_vr_pose,
+    pub aim: retro_vr_pose,
+    pub palm: retro_vr_pose,
+    pub joints: [retro_vr_hand_joint_state; RETRO_VR_HAND_JOINT_COUNT],
+}
+
+impl Default for retro_vr_hand_state {
+    fn default() -> Self {
+        Self {
+            interaction_profile: std::ptr::null(),
+            flags: 0,
+            grip: retro_vr_pose::default(),
+            aim: retro_vr_pose::default(),
+            palm: retro_vr_pose::default(),
+            joints: [retro_vr_hand_joint_state::default(); RETRO_VR_HAND_JOINT_COUNT],
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct retro_vr_controller_poses {
+    pub hands: [retro_vr_hand_state; RETRO_VR_HAND_COUNT],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct retro_system_av_info {
     pub geometry: retro_game_geometry,
     pub timing: retro_system_timing,
@@ -2499,6 +2593,51 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_video_screen_buffer, data) == 16);
     assert!(std::mem::offset_of!(retro_video_screen_buffer, pitch) == 20);
 
+    assert!(std::mem::size_of::<retro_vr_eye_state>() == 44);
+    assert!(std::mem::align_of::<retro_vr_eye_state>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_eye_state, position) == 0);
+    assert!(std::mem::offset_of!(retro_vr_eye_state, orientation) == 12);
+    assert!(std::mem::offset_of!(retro_vr_eye_state, fov_tan) == 28);
+
+    assert!(std::mem::size_of::<retro_vr_frame_state>() == 92);
+    assert!(std::mem::align_of::<retro_vr_frame_state>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_frame_state, eyes) == 0);
+    assert!(std::mem::offset_of!(retro_vr_frame_state, flags) == 88);
+
+    assert!(std::mem::size_of::<retro_vr_head_pose>() == 56);
+    assert!(std::mem::align_of::<retro_vr_head_pose>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_head_pose, position) == 0);
+    assert!(std::mem::offset_of!(retro_vr_head_pose, orientation) == 12);
+    assert!(std::mem::offset_of!(retro_vr_head_pose, linear_velocity) == 28);
+    assert!(std::mem::offset_of!(retro_vr_head_pose, angular_velocity) == 40);
+    assert!(std::mem::offset_of!(retro_vr_head_pose, flags) == 52);
+
+    assert!(std::mem::size_of::<retro_vr_pose>() == 56);
+    assert!(std::mem::align_of::<retro_vr_pose>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_pose, position) == 0);
+    assert!(std::mem::offset_of!(retro_vr_pose, orientation) == 12);
+    assert!(std::mem::offset_of!(retro_vr_pose, linear_velocity) == 28);
+    assert!(std::mem::offset_of!(retro_vr_pose, angular_velocity) == 40);
+    assert!(std::mem::offset_of!(retro_vr_pose, flags) == 52);
+
+    assert!(std::mem::size_of::<retro_vr_hand_joint_state>() == 60);
+    assert!(std::mem::align_of::<retro_vr_hand_joint_state>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_hand_joint_state, pose) == 0);
+    assert!(std::mem::offset_of!(retro_vr_hand_joint_state, radius) == 56);
+
+    assert!(std::mem::size_of::<retro_vr_hand_state>() == 1736);
+    assert!(std::mem::align_of::<retro_vr_hand_state>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, interaction_profile) == 0);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, flags) == 4);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, grip) == 8);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, aim) == 64);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, palm) == 120);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, joints) == 176);
+
+    assert!(std::mem::size_of::<retro_vr_controller_poses>() == 3472);
+    assert!(std::mem::align_of::<retro_vr_controller_poses>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_controller_poses, hands) == 0);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -3190,6 +3329,51 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_video_screen_buffer, data) == 16);
     assert!(std::mem::offset_of!(retro_video_screen_buffer, pitch) == 20);
 
+    assert!(std::mem::size_of::<retro_vr_eye_state>() == 44);
+    assert!(std::mem::align_of::<retro_vr_eye_state>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_eye_state, position) == 0);
+    assert!(std::mem::offset_of!(retro_vr_eye_state, orientation) == 12);
+    assert!(std::mem::offset_of!(retro_vr_eye_state, fov_tan) == 28);
+
+    assert!(std::mem::size_of::<retro_vr_frame_state>() == 92);
+    assert!(std::mem::align_of::<retro_vr_frame_state>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_frame_state, eyes) == 0);
+    assert!(std::mem::offset_of!(retro_vr_frame_state, flags) == 88);
+
+    assert!(std::mem::size_of::<retro_vr_head_pose>() == 56);
+    assert!(std::mem::align_of::<retro_vr_head_pose>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_head_pose, position) == 0);
+    assert!(std::mem::offset_of!(retro_vr_head_pose, orientation) == 12);
+    assert!(std::mem::offset_of!(retro_vr_head_pose, linear_velocity) == 28);
+    assert!(std::mem::offset_of!(retro_vr_head_pose, angular_velocity) == 40);
+    assert!(std::mem::offset_of!(retro_vr_head_pose, flags) == 52);
+
+    assert!(std::mem::size_of::<retro_vr_pose>() == 56);
+    assert!(std::mem::align_of::<retro_vr_pose>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_pose, position) == 0);
+    assert!(std::mem::offset_of!(retro_vr_pose, orientation) == 12);
+    assert!(std::mem::offset_of!(retro_vr_pose, linear_velocity) == 28);
+    assert!(std::mem::offset_of!(retro_vr_pose, angular_velocity) == 40);
+    assert!(std::mem::offset_of!(retro_vr_pose, flags) == 52);
+
+    assert!(std::mem::size_of::<retro_vr_hand_joint_state>() == 60);
+    assert!(std::mem::align_of::<retro_vr_hand_joint_state>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_hand_joint_state, pose) == 0);
+    assert!(std::mem::offset_of!(retro_vr_hand_joint_state, radius) == 56);
+
+    assert!(std::mem::size_of::<retro_vr_hand_state>() == 1736);
+    assert!(std::mem::align_of::<retro_vr_hand_state>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, interaction_profile) == 0);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, flags) == 4);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, grip) == 8);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, aim) == 64);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, palm) == 120);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, joints) == 176);
+
+    assert!(std::mem::size_of::<retro_vr_controller_poses>() == 3472);
+    assert!(std::mem::align_of::<retro_vr_controller_poses>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_controller_poses, hands) == 0);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -3772,6 +3956,51 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_video_screen_buffer, format) == 12);
     assert!(std::mem::offset_of!(retro_video_screen_buffer, data) == 16);
     assert!(std::mem::offset_of!(retro_video_screen_buffer, pitch) == 24);
+
+    assert!(std::mem::size_of::<retro_vr_eye_state>() == 44);
+    assert!(std::mem::align_of::<retro_vr_eye_state>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_eye_state, position) == 0);
+    assert!(std::mem::offset_of!(retro_vr_eye_state, orientation) == 12);
+    assert!(std::mem::offset_of!(retro_vr_eye_state, fov_tan) == 28);
+
+    assert!(std::mem::size_of::<retro_vr_frame_state>() == 92);
+    assert!(std::mem::align_of::<retro_vr_frame_state>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_frame_state, eyes) == 0);
+    assert!(std::mem::offset_of!(retro_vr_frame_state, flags) == 88);
+
+    assert!(std::mem::size_of::<retro_vr_head_pose>() == 56);
+    assert!(std::mem::align_of::<retro_vr_head_pose>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_head_pose, position) == 0);
+    assert!(std::mem::offset_of!(retro_vr_head_pose, orientation) == 12);
+    assert!(std::mem::offset_of!(retro_vr_head_pose, linear_velocity) == 28);
+    assert!(std::mem::offset_of!(retro_vr_head_pose, angular_velocity) == 40);
+    assert!(std::mem::offset_of!(retro_vr_head_pose, flags) == 52);
+
+    assert!(std::mem::size_of::<retro_vr_pose>() == 56);
+    assert!(std::mem::align_of::<retro_vr_pose>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_pose, position) == 0);
+    assert!(std::mem::offset_of!(retro_vr_pose, orientation) == 12);
+    assert!(std::mem::offset_of!(retro_vr_pose, linear_velocity) == 28);
+    assert!(std::mem::offset_of!(retro_vr_pose, angular_velocity) == 40);
+    assert!(std::mem::offset_of!(retro_vr_pose, flags) == 52);
+
+    assert!(std::mem::size_of::<retro_vr_hand_joint_state>() == 60);
+    assert!(std::mem::align_of::<retro_vr_hand_joint_state>() == 4);
+    assert!(std::mem::offset_of!(retro_vr_hand_joint_state, pose) == 0);
+    assert!(std::mem::offset_of!(retro_vr_hand_joint_state, radius) == 56);
+
+    assert!(std::mem::size_of::<retro_vr_hand_state>() == 1744);
+    assert!(std::mem::align_of::<retro_vr_hand_state>() == 8);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, interaction_profile) == 0);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, flags) == 8);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, grip) == 12);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, aim) == 68);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, palm) == 124);
+    assert!(std::mem::offset_of!(retro_vr_hand_state, joints) == 180);
+
+    assert!(std::mem::size_of::<retro_vr_controller_poses>() == 3488);
+    assert!(std::mem::align_of::<retro_vr_controller_poses>() == 8);
+    assert!(std::mem::offset_of!(retro_vr_controller_poses, hands) == 0);
 
     assert!(std::mem::size_of::<retro_variable>() == 16);
     assert!(std::mem::align_of::<retro_variable>() == 8);

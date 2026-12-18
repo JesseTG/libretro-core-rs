@@ -143,6 +143,33 @@ lent buffer back and leaves its screen in, the frontend owns the buffer and
 `pixels` returns `None`. Asking for another buffer for the same screen, or
 unloading the content, also ends a lend.
 
+## Headset Poses
+
+With `VideoViewsStatus::Hmd`, a headset session tracks the user's head. The
+frontend samples it once before each `run`, and every query in that `run`
+returns the same sample:
+
+```rust,ignore
+let mut env = runtime.environment();
+if let Some(frame) = env.vr_frame_state() {
+    if frame.events.contains(VrFrameEvent::TargetResized) {
+        // Send the video views again, at the new recommended size.
+    }
+    self.camera.set_eyes(frame.left, frame.right);
+}
+if let Some(hands) = env.vr_controller_poses() {
+    if let Some(aim) = hands.right.and_then(|hand| hand.aim.position) {
+        self.aim_from(aim);
+    }
+}
+```
+
+Poses are in meters, right-handed, Y up, with `[x, y, z, w]` quaternions. A
+pose part, a hand, or a hand's joints are `None` while the frontend has no
+value for them. Render each eye with its own `fov`, which is asymmetric, and
+send `VideoViews` with `reference_space` set to say whether poses start at the
+seated head or at the floor.
+
 ## Hardware Rendering From Runtime
 
 Hardware cores render into the frontend-provided framebuffer and then submit a

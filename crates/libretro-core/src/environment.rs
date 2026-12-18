@@ -17,7 +17,8 @@ use crate::{
     InputDescriptorStorage, InputDeviceCapabilities, LedInterface, LocationInterface, LogLevel,
     MemoryMapDescriptor, MemoryStatus, MicrophoneInterface, MidiInterface, NetplayClientId,
     PerfInterface, RumbleInterface, SavestateContext, SensorInterface, SerializationQuirks,
-    SoftwareFramebuffer, SoftwareFramebufferRequest, SubsystemInfo, SystemAvInfo, raw,
+    SoftwareFramebuffer, SoftwareFramebufferRequest, SubsystemInfo, SystemAvInfo,
+    VrControllerPoses, VrFrameState, VrHeadPose, raw,
 };
 
 #[bitflags]
@@ -789,6 +790,50 @@ impl Environment<'_> {
             (&mut metadata as *mut raw::retro_display_metadata).cast::<c_void>(),
         ) {
             Some(DisplayMetadata::from_raw(&metadata))
+        } else {
+            None
+        }
+    }
+
+    /// Both eyes' poses and fields of view for this frame
+    /// (`RETRO_ENVIRONMENT_GET_VR_FRAME_STATE`). Ask from `run`. `None`
+    /// without a headset session.
+    pub fn vr_frame_state(&mut self) -> Option<VrFrameState> {
+        let mut state = raw::retro_vr_frame_state::default();
+        if self.call_env(
+            raw::RETRO_ENVIRONMENT_GET_VR_FRAME_STATE,
+            (&mut state as *mut raw::retro_vr_frame_state).cast::<c_void>(),
+        ) {
+            Some(VrFrameState::from_raw(&state))
+        } else {
+            None
+        }
+    }
+
+    /// The head's pose for this frame (`RETRO_ENVIRONMENT_GET_VR_HEAD_POSE`).
+    /// Ask from `run`. `None` without a headset session.
+    pub fn vr_head_pose(&mut self) -> Option<VrHeadPose> {
+        let mut pose = raw::retro_vr_head_pose::default();
+        if self.call_env(
+            raw::RETRO_ENVIRONMENT_GET_VR_HEAD_POSE,
+            (&mut pose as *mut raw::retro_vr_head_pose).cast::<c_void>(),
+        ) {
+            Some(VrHeadPose::from_raw(&pose))
+        } else {
+            None
+        }
+    }
+
+    /// The hands' controller poses and joints for this frame
+    /// (`RETRO_ENVIRONMENT_GET_VR_CONTROLLER_POSES`). Ask from `run`. `None`
+    /// without a headset session; both hands `None` when it sees no hands.
+    pub fn vr_controller_poses(&mut self) -> Option<VrControllerPoses> {
+        let mut poses = raw::retro_vr_controller_poses::default();
+        if self.call_env(
+            raw::RETRO_ENVIRONMENT_GET_VR_CONTROLLER_POSES,
+            (&mut poses as *mut raw::retro_vr_controller_poses).cast::<c_void>(),
+        ) {
+            Some(VrControllerPoses::from_raw(&poses))
         } else {
             None
         }
