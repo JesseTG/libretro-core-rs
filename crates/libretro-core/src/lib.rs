@@ -32,6 +32,7 @@ mod sensors;
 mod subsystem;
 mod unix_time;
 mod vfs;
+mod video_decode;
 mod video_views;
 mod vr;
 
@@ -162,6 +163,10 @@ pub use vfs::{
     VfsInterfaceVersion, VfsLookup, VfsMetadata, VfsMetadata64, VfsSeekPosition, VfsStatFlag,
     VfsStatFlags, VfsVerityStatus, VfsVolume, VfsVolumeFlag, VfsVolumeFlags, VfsVolumeKind,
     VfsVolumeQueries, VfsVolumeQuery,
+};
+pub use video_decode::{
+    VideoDecodeError, VideoDecodeFrame, VideoDecodeGpuApi, VideoDecodeGpuFrame,
+    VideoDecodeInterface, VideoDecodePicture, VideoDecodePlane, VideoDecoder,
 };
 pub use video_views::{
     VideoScreen, VideoScreenAnchor, VideoScreenBlend, VideoScreenBuffer, VideoScreenBufferPixels,
@@ -8427,6 +8432,185 @@ mod tests {
         assert_eq!(env.vr_frame_state(), None);
         assert_eq!(env.vr_head_pose(), None);
         assert_eq!(env.vr_controller_poses(), None);
+    }
+
+    #[test]
+    fn video_decoder_negotiates_its_version_and_maps_frontend_results() {
+        static ASKED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+        static ABANDONED: Mutex<Option<(usize, u64, u64)>> = Mutex::new(None);
+        static CLOSED: AtomicUsize = AtomicUsize::new(0);
+
+        #[derive(Default)]
+        struct FakeDecoder {
+            y: [u8; 8],
+            chroma: [u8; 2],
+            busy: bool,
+            drained: bool,
+        }
+
+        fn fill(decoder: &FakeDecoder, frame: &mut raw::retro_video_decode_frame) {
+            frame.planes = [
+                decoder.y.as_ptr(),
+                decoder.chroma.as_ptr(),
+                decoder.chroma.as_ptr(),
+            ];
+            frame.strides = [4, 2, 2];
+            frame.width = 4;
+            frame.height = 2;
+        }
+
+        unsafe extern "C" fn open() -> *mut c_void {
+            let decoder = FakeDecoder {
+                y: [16, 17, 18, 19, 20, 21, 22, 23],
+                chroma: [128, 129],
+                ..Default::default()
+            };
+            Box::into_raw(Box::new(decoder)).cast()
+        }
+        unsafe extern "C" fn decode(
+            decoder: *mut c_void,
+            data: *const u8,
+            size: usize,
+            frame: *mut raw::retro_video_decode_frame,
+        ) -> i32 {
+            let decoder = unsafe { &mut *decoder.cast::<FakeDecoder>() };
+            let access_unit = unsafe { std::slice::from_raw_parts(data, size) };
+            match access_unit.first() {
+                None => -1,
+                Some(0) => 0,
+                Some(0xB) if !decoder.busy => {
+                    decoder.busy = true;
+                    2
+                }
+                Some(_) => {
+                    fill(decoder, unsafe { &mut *frame });
+                    1
+                }
+            }
+        }
+        unsafe extern "C" fn drain(
+            decoder: *mut c_void,
+            frame: *mut raw::retro_video_decode_frame,
+        ) -> i32 {
+            let decoder = unsafe { &mut *decoder.cast::<FakeDecoder>() };
+            if std::mem::replace(&mut decoder.drained, true) {
+                return 0;
+            }
+            fill(decoder, unsafe { &mut *frame });
+            1
+        }
+        unsafe extern "C" fn close(decoder: *mut c_void) {
+            drop(unsafe { Box::from_raw(decoder.cast::<FakeDecoder>()) });
+            CLOSED.fetch_add(1, Ordering::SeqCst);
+        }
+        unsafe extern "C" fn decode_ex(
+            _decoder: *mut c_void,
+            _data: *const u8,
+            _size: usize,
+            frame: *mut raw::retro_video_decode_frame,
+            flags: u32,
+        ) -> i32 {
+            if flags != raw::RETRO_VIDEO_DECODE_DEFER_PLANES {
+                return -1;
+            }
+            let frame = unsafe { &mut *frame };
+            frame.width = 4;
+            frame.height = 2;
+            frame.hardware = true;
+            1
+        }
+        unsafe extern "C" fn get_frame(
+            decoder: *mut c_void,
+            frame: *mut raw::retro_video_decode_frame,
+        ) -> i32 {
+            fill(unsafe { &*decoder.cast::<FakeDecoder>() }, unsafe {
+                &mut *frame
+            });
+            1
+        }
+        unsafe extern "C" fn get_gpu_frame(
+            decoder: *mut c_void,
+            frame: *mut raw::retro_video_decode_gpu_frame,
+        ) -> i32 {
+            let frame = unsafe { &mut *frame };
+            frame.api = raw::RETRO_VIDEO_DECODE_GPU_VULKAN;
+            frame.image = 0x1234;
+            frame.done = 7;
+            frame.done_value = 3;
+            frame.abandon = Some(abandon);
+            frame.owner = decoder;
+            1
+        }
+        unsafe extern "C" fn abandon(owner: *mut c_void, done: u64, done_value: u64) {
+            *ABANDONED.lock().unwrap() = Some((owner as usize, done, done_value));
+        }
+        unsafe extern "C" fn decode_env(command: u32, data: *mut c_void) -> bool {
+            if command != raw::RETRO_ENVIRONMENT_GET_VIDEO_DECODE_INTERFACE {
+                return false;
+            }
+            let interface = unsafe { &mut *data.cast::<raw::retro_video_decode_interface>() };
+            ASKED.lock().unwrap().push(interface.interface_version);
+            if interface.interface_version > 3 {
+                return false;
+            }
+            interface.open = Some(open);
+            interface.decode = Some(decode);
+            interface.drain = Some(drain);
+            interface.close = Some(close);
+            interface.decode_ex = Some(decode_ex);
+            interface.get_frame = Some(get_frame);
+            interface.get_gpu_frame = Some(get_gpu_frame);
+            true
+        }
+
+        let mut state = CoreState::default();
+        state.callbacks.environment = Some(decode_env);
+        let mut env = Environment { state: &mut state };
+        let interface = env.video_decode_interface().expect("version 3 is accepted");
+        assert_eq!(interface.version(), 3);
+        assert_eq!(*ASKED.lock().unwrap(), [4, 3]);
+
+        let mut decoder = interface.open().expect("the frontend opens a decoder");
+        let frame = decoder.decode(&[1]).expect("a picture").expect("ready now");
+        assert_eq!((frame.width, frame.height, frame.hardware), (4, 2, false));
+        assert_eq!(frame.y.data, [16, 17, 18, 19, 20, 21, 22, 23]);
+        assert_eq!(frame.cb.data, [128, 129]);
+        assert_eq!(frame.cr.stride, 2);
+
+        assert_eq!(decoder.decode(&[0]), Ok(None));
+        assert_eq!(decoder.decode(&[]), Err(VideoDecodeError::Failed));
+        let busy = [0xB];
+        assert_eq!(decoder.decode(&busy), Err(VideoDecodeError::Busy));
+        assert!(matches!(decoder.decode(&busy), Ok(Some(_))));
+        assert!(matches!(decoder.drain(), Ok(Some(_))));
+        assert_eq!(decoder.drain(), Ok(None));
+
+        assert_eq!(
+            decoder.decode_deferred(&[1]),
+            Ok(Some(VideoDecodePicture {
+                width: 4,
+                height: 2,
+                hardware: true,
+            }))
+        );
+        assert_eq!(decoder.frame().map(|frame| frame.y.data[7]), Ok(23));
+        assert_eq!(decoder.drain_deferred(), Err(VideoDecodeError::Unsupported));
+        let lease = decoder.gpu_frame().expect("a lease");
+        assert_eq!(lease.api, Some(VideoDecodeGpuApi::Vulkan));
+        assert_eq!(lease.image, 0x1234);
+        lease.abandon();
+        let (owner, done, done_value) = ABANDONED.lock().unwrap().expect("abandoned");
+        assert_ne!(owner, 0);
+        assert_eq!((done, done_value), (7, 3));
+
+        assert!(!decoder.set_tag(9));
+        assert_eq!(decoder.tag(), None);
+        drop(decoder);
+        assert_eq!(CLOSED.load(Ordering::SeqCst), 1);
+
+        state.callbacks.environment = Some(vfs_env);
+        let mut env = Environment { state: &mut state };
+        assert!(env.video_decode_interface().is_none());
     }
 
     #[test]

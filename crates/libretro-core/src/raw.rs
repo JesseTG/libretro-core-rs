@@ -188,6 +188,7 @@ pub const RETRO_ENVIRONMENT_SET_VIDEO_VIEWS: u32 = 95 | RETRO_ENVIRONMENT_EXPERI
 pub const RETRO_ENVIRONMENT_GET_VIDEO_VIEWS_STATUS: u32 = 96 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_VR_FRAME_STATE: u32 = 97 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_VR_HEAD_POSE: u32 = 98 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_VIDEO_DECODE_INTERFACE: u32 = 99 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_VR_CONTROLLER_POSES: u32 = 100 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_HDR_METADATA: u32 = 101 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_DISPLAY_METADATA: u32 = 102 | RETRO_ENVIRONMENT_EXPERIMENTAL;
@@ -345,6 +346,12 @@ pub const RETRO_VR_HAND_JOINTS_CONTROLLER: u32 = 1 << 3;
 pub const RETRO_VR_HAND_COUNT: usize = 2;
 /// `RETRO_VR_HAND_JOINT_COUNT` of `enum retro_vr_hand_joint`.
 pub const RETRO_VR_HAND_JOINT_COUNT: usize = 26;
+pub const RETRO_VIDEO_DECODE_INTERFACE_VERSION: u32 = 4;
+pub const RETRO_VIDEO_DECODE_DEFER_PLANES: u32 = 1 << 0;
+/// Values of `enum retro_video_decode_gpu_api`, which the header stores in
+/// an `unsigned`.
+pub const RETRO_VIDEO_DECODE_GPU_VULKAN: u32 = 1;
+pub const RETRO_VIDEO_DECODE_GPU_D3D11: u32 = 2;
 pub const RETRO_AUDIO_SPEAKER_FRONT_LEFT: u32 = 0x001;
 pub const RETRO_AUDIO_SPEAKER_FRONT_RIGHT: u32 = 0x002;
 pub const RETRO_AUDIO_SPEAKER_FRONT_CENTER: u32 = 0x004;
@@ -1784,6 +1791,117 @@ pub struct retro_vr_controller_poses {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct retro_video_decode_frame {
+    pub planes: [*const u8; 3],
+    pub strides: [u32; 3],
+    pub width: u32,
+    pub height: u32,
+    pub hardware: bool,
+}
+
+impl Default for retro_video_decode_frame {
+    fn default() -> Self {
+        Self {
+            planes: [std::ptr::null(); 3],
+            strides: [0; 3],
+            width: 0,
+            height: 0,
+            hardware: false,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct retro_video_decode_gpu_frame {
+    pub image: u64,
+    pub plane_views: [u64; 2],
+    pub wait: u64,
+    pub wait_value: u64,
+    pub done: u64,
+    pub done_value: u64,
+    pub abandon: Option<unsafe extern "C" fn(owner: *mut c_void, done: u64, done_value: u64)>,
+    pub owner: *mut c_void,
+    pub width: u32,
+    pub height: u32,
+    pub layout: u32,
+    pub yuv: u32,
+    pub pixfmt: u32,
+    pub array_slice: u32,
+    pub crop_x: u32,
+    pub crop_y: u32,
+    pub api: u32,
+}
+
+impl Default for retro_video_decode_gpu_frame {
+    fn default() -> Self {
+        Self {
+            image: 0,
+            plane_views: [0; 2],
+            wait: 0,
+            wait_value: 0,
+            done: 0,
+            done_value: 0,
+            abandon: None,
+            owner: std::ptr::null_mut(),
+            width: 0,
+            height: 0,
+            layout: 0,
+            yuv: 0,
+            pixfmt: 0,
+            array_slice: 0,
+            crop_x: 0,
+            crop_y: 0,
+            api: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct retro_video_decode_interface {
+    pub interface_version: u32,
+    pub open: Option<unsafe extern "C" fn() -> *mut c_void>,
+    pub decode: Option<
+        unsafe extern "C" fn(
+            decoder: *mut c_void,
+            data: *const u8,
+            size: usize,
+            frame: *mut retro_video_decode_frame,
+        ) -> i32,
+    >,
+    pub drain: Option<
+        unsafe extern "C" fn(decoder: *mut c_void, frame: *mut retro_video_decode_frame) -> i32,
+    >,
+    pub close: Option<unsafe extern "C" fn(decoder: *mut c_void)>,
+    pub decode_ex: Option<
+        unsafe extern "C" fn(
+            decoder: *mut c_void,
+            data: *const u8,
+            size: usize,
+            frame: *mut retro_video_decode_frame,
+            flags: u32,
+        ) -> i32,
+    >,
+    pub drain_ex: Option<
+        unsafe extern "C" fn(
+            decoder: *mut c_void,
+            frame: *mut retro_video_decode_frame,
+            flags: u32,
+        ) -> i32,
+    >,
+    pub get_frame: Option<
+        unsafe extern "C" fn(decoder: *mut c_void, frame: *mut retro_video_decode_frame) -> i32,
+    >,
+    pub get_gpu_frame: Option<
+        unsafe extern "C" fn(decoder: *mut c_void, frame: *mut retro_video_decode_gpu_frame) -> i32,
+    >,
+    pub set_tag: Option<unsafe extern "C" fn(decoder: *mut c_void, tag: u64)>,
+    pub get_tag: Option<unsafe extern "C" fn(decoder: *mut c_void) -> u64>,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct retro_system_av_info {
     pub geometry: retro_game_geometry,
@@ -2638,6 +2756,48 @@ const _: () = {
     assert!(std::mem::align_of::<retro_vr_controller_poses>() == 4);
     assert!(std::mem::offset_of!(retro_vr_controller_poses, hands) == 0);
 
+    assert!(std::mem::size_of::<retro_video_decode_frame>() == 36);
+    assert!(std::mem::align_of::<retro_video_decode_frame>() == 4);
+    assert!(std::mem::offset_of!(retro_video_decode_frame, planes) == 0);
+    assert!(std::mem::offset_of!(retro_video_decode_frame, strides) == 12);
+    assert!(std::mem::offset_of!(retro_video_decode_frame, width) == 24);
+    assert!(std::mem::offset_of!(retro_video_decode_frame, height) == 28);
+    assert!(std::mem::offset_of!(retro_video_decode_frame, hardware) == 32);
+
+    assert!(std::mem::size_of::<retro_video_decode_gpu_frame>() == by_u64_align(100, 104));
+    assert!(std::mem::align_of::<retro_video_decode_gpu_frame>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, image) == 0);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, plane_views) == 8);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, wait) == 24);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, wait_value) == 32);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, done) == 40);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, done_value) == 48);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, abandon) == 56);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, owner) == 60);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, width) == 64);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, height) == 68);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, layout) == 72);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, yuv) == 76);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, pixfmt) == 80);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, array_slice) == 84);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, crop_x) == 88);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, crop_y) == 92);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, api) == 96);
+
+    assert!(std::mem::size_of::<retro_video_decode_interface>() == 44);
+    assert!(std::mem::align_of::<retro_video_decode_interface>() == 4);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, interface_version) == 0);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, open) == 4);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, decode) == 8);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, drain) == 12);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, close) == 16);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, decode_ex) == 20);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, drain_ex) == 24);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, get_frame) == 28);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, get_gpu_frame) == 32);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, set_tag) == 36);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, get_tag) == 40);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -3374,6 +3534,48 @@ const _: () = {
     assert!(std::mem::align_of::<retro_vr_controller_poses>() == 4);
     assert!(std::mem::offset_of!(retro_vr_controller_poses, hands) == 0);
 
+    assert!(std::mem::size_of::<retro_video_decode_frame>() == 36);
+    assert!(std::mem::align_of::<retro_video_decode_frame>() == 4);
+    assert!(std::mem::offset_of!(retro_video_decode_frame, planes) == 0);
+    assert!(std::mem::offset_of!(retro_video_decode_frame, strides) == 12);
+    assert!(std::mem::offset_of!(retro_video_decode_frame, width) == 24);
+    assert!(std::mem::offset_of!(retro_video_decode_frame, height) == 28);
+    assert!(std::mem::offset_of!(retro_video_decode_frame, hardware) == 32);
+
+    assert!(std::mem::size_of::<retro_video_decode_gpu_frame>() == by_u64_align(100, 104));
+    assert!(std::mem::align_of::<retro_video_decode_gpu_frame>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, image) == 0);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, plane_views) == 8);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, wait) == 24);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, wait_value) == 32);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, done) == 40);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, done_value) == 48);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, abandon) == 56);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, owner) == 60);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, width) == 64);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, height) == 68);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, layout) == 72);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, yuv) == 76);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, pixfmt) == 80);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, array_slice) == 84);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, crop_x) == 88);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, crop_y) == 92);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, api) == 96);
+
+    assert!(std::mem::size_of::<retro_video_decode_interface>() == 44);
+    assert!(std::mem::align_of::<retro_video_decode_interface>() == 4);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, interface_version) == 0);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, open) == 4);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, decode) == 8);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, drain) == 12);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, close) == 16);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, decode_ex) == 20);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, drain_ex) == 24);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, get_frame) == 28);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, get_gpu_frame) == 32);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, set_tag) == 36);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, get_tag) == 40);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -4001,6 +4203,48 @@ const _: () = {
     assert!(std::mem::size_of::<retro_vr_controller_poses>() == 3488);
     assert!(std::mem::align_of::<retro_vr_controller_poses>() == 8);
     assert!(std::mem::offset_of!(retro_vr_controller_poses, hands) == 0);
+
+    assert!(std::mem::size_of::<retro_video_decode_frame>() == 48);
+    assert!(std::mem::align_of::<retro_video_decode_frame>() == 8);
+    assert!(std::mem::offset_of!(retro_video_decode_frame, planes) == 0);
+    assert!(std::mem::offset_of!(retro_video_decode_frame, strides) == 24);
+    assert!(std::mem::offset_of!(retro_video_decode_frame, width) == 36);
+    assert!(std::mem::offset_of!(retro_video_decode_frame, height) == 40);
+    assert!(std::mem::offset_of!(retro_video_decode_frame, hardware) == 44);
+
+    assert!(std::mem::size_of::<retro_video_decode_gpu_frame>() == 112);
+    assert!(std::mem::align_of::<retro_video_decode_gpu_frame>() == 8);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, image) == 0);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, plane_views) == 8);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, wait) == 24);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, wait_value) == 32);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, done) == 40);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, done_value) == 48);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, abandon) == 56);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, owner) == 64);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, width) == 72);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, height) == 76);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, layout) == 80);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, yuv) == 84);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, pixfmt) == 88);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, array_slice) == 92);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, crop_x) == 96);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, crop_y) == 100);
+    assert!(std::mem::offset_of!(retro_video_decode_gpu_frame, api) == 104);
+
+    assert!(std::mem::size_of::<retro_video_decode_interface>() == 88);
+    assert!(std::mem::align_of::<retro_video_decode_interface>() == 8);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, interface_version) == 0);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, open) == 8);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, decode) == 16);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, drain) == 24);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, close) == 32);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, decode_ex) == 40);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, drain_ex) == 48);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, get_frame) == 56);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, get_gpu_frame) == 64);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, set_tag) == 72);
+    assert!(std::mem::offset_of!(retro_video_decode_interface, get_tag) == 80);
 
     assert!(std::mem::size_of::<retro_variable>() == 16);
     assert!(std::mem::align_of::<retro_variable>() == 8);

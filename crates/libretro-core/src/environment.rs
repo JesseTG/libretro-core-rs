@@ -18,7 +18,7 @@ use crate::{
     MemoryMapDescriptor, MemoryStatus, MicrophoneInterface, MidiInterface, NetplayClientId,
     PerfInterface, RumbleInterface, SavestateContext, SensorInterface, SerializationQuirks,
     SoftwareFramebuffer, SoftwareFramebufferRequest, SubsystemInfo, SystemAvInfo,
-    VrControllerPoses, VrFrameState, VrHeadPose, raw,
+    VideoDecodeInterface, VrControllerPoses, VrFrameState, VrHeadPose, raw,
 };
 
 #[bitflags]
@@ -1441,6 +1441,25 @@ impl Environment<'_> {
         } else {
             None
         }
+    }
+
+    /// The frontend's H.264 decoder
+    /// (`RETRO_ENVIRONMENT_GET_VIDEO_DECODE_INTERFACE`), at the newest
+    /// version both sides know.
+    pub fn video_decode_interface(&mut self) -> Option<VideoDecodeInterface> {
+        (1..=raw::RETRO_VIDEO_DECODE_INTERFACE_VERSION)
+            .rev()
+            .find_map(|version| {
+                let mut interface = raw::retro_video_decode_interface {
+                    interface_version: version,
+                    ..Default::default()
+                };
+                self.call_env(
+                    raw::RETRO_ENVIRONMENT_GET_VIDEO_DECODE_INTERFACE,
+                    (&mut interface as *mut raw::retro_video_decode_interface).cast::<c_void>(),
+                )
+                .then(|| VideoDecodeInterface::from_raw(interface))
+            })
     }
 
     pub fn midi_interface_available(&mut self) -> bool {

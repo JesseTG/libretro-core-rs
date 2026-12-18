@@ -195,6 +195,38 @@ pass, and pairs with the `camera_planar_frame` event. See
 [Input and Events](input-events.md#event-callback-reference) for the
 matching frame-callback shapes.
 
+## Video Decoding
+
+A frontend can lend its H.264 decoder. Each call takes one Annex-B access
+unit and hands out 8-bit 4:2:0 pictures in display order, so a picture can
+come a few calls after its access unit. The library asks for the newest
+interface version first and settles on the newest the frontend knows.
+
+```rust,ignore
+let Some(interface) = env.video_decode_interface() else { return; };
+let Some(mut decoder) = interface.open() else { return; };
+
+match decoder.decode(&access_unit) {
+    Ok(Some(frame)) => self.upload(frame.y, frame.cb, frame.cr),
+    Ok(None) => {} // held back for reordering
+    Err(VideoDecodeError::Busy) => self.retry_later(), // with the same slice
+    Err(_) => self.stop_video(),
+}
+// At the end of the stream:
+while let Ok(Some(frame)) = decoder.drain() {
+    self.upload(frame.y, frame.cb, frame.cr);
+}
+```
+
+A frame borrows the decoder: copy its planes before the next call. From
+version 2, `decode_deferred` leaves the picture where the decoder made it:
+read it back with `frame`, or, from version 3, lease it on the GPU with
+`gpu_frame`. A `VideoDecodeGpuFrame` holds Vulkan or D3D11 handles. Wait on
+`wait` before reading it, signal `done` after the last read, or give it back
+with `abandon`. Finish every lease and drop the decoder before the hardware
+context is destroyed. From version 4, `set_tag` and `tag` match pictures to
+the access units they came from.
+
 ## Performance Counters
 
 `PerfInterface` exposes wall clock, tick counter, CPU feature flags, and
