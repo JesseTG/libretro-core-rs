@@ -162,6 +162,14 @@ You can register more than one listener for the same event. Listeners run in
 registration order. Use the matching `remove_*_listener` method with the same
 callback function when a configuration path needs to undo a registration.
 
+Many frontends report keys from inside their input poll, which the core runs
+from `run`, or from the first input query of a `run`. The library keeps those
+events and calls the listeners in order once `run` has returned, before
+`retro_run` returns: a key reported during a frame reaches the core in time for
+the next one. To handle it in the same frame, call
+`runtime.dispatch_keyboard_events(self)` after reading input: the listeners run
+during that call.
+
 Use `KeyboardCharacter` for layout-aware text input and `KeyboardKey` for
 semantic special keys.
 

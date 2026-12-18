@@ -1838,6 +1838,20 @@ impl<'a> Runtime<'a> {
         }
     }
 
+    /// Calls the keyboard event listeners now, for the events the frontend
+    /// has reported since this callback began: many frontends report keys
+    /// from the input poll, or from the first input query of a `run`.
+    ///
+    /// `core` is the core running this callback: pass `self`. Events not
+    /// dispatched here reach the listeners when the callback returns.
+    pub fn dispatch_keyboard_events(&self, core: &mut dyn Core) {
+        while let Some(event) = input::take_deferred_keyboard_event() {
+            self.state
+                .event_handlers
+                .dispatch_keyboard_event(core, event);
+        }
+    }
+
     fn input_state_raw(
         &self,
         port: InputPort,
@@ -3159,6 +3173,7 @@ impl Drop for StateHolderMark {
     fn drop(&mut self) {
         // Left over only when the callback unwound past its delivery.
         netplay::drop_deferred_notifications();
+        input::drop_deferred_keyboard_events();
         STATE_HOLDER.set(None);
     }
 }
@@ -3214,6 +3229,7 @@ fn enter_state<T>(callback_name: &'static str, f: impl FnOnce(&mut CoreState) ->
     let content_session = guard.content_session;
     let result = f(&mut guard);
     deliver_deferred_netpacket_notifications(&mut guard, content_session);
+    deliver_deferred_keyboard_events(&mut guard);
     Some(result)
 }
 
@@ -3394,14 +3410,44 @@ pub(crate) unsafe extern "C" fn keyboard_event_trampoline(
     character: u32,
     key_modifiers: u16,
 ) {
+    let event = KeyboardEvent::from_raw(down, keycode, character, key_modifiers);
+    if thread_holds_wrapper_state() {
+        // Frontends report keys from their input poll, which the core runs
+        // from `run`: the core is busy. Deliver the event once it can take it.
+        input::defer_keyboard_event(event);
+        return;
+    }
     with_state("keyboard_event", (), |state| {
-        catch_state_callback(state, "keyboard_event", (), |state| {
-            let event = KeyboardEvent::from_raw(down, keycode, character, key_modifiers);
-            state.with_core(|core, state| {
-                state.event_handlers.dispatch_keyboard_event(core, event);
-            });
+        dispatch_keyboard_event(state, event);
+    });
+}
+
+fn dispatch_keyboard_event(state: &mut CoreState, event: KeyboardEvent) {
+    catch_state_callback(state, "keyboard_event", (), |state| {
+        state.with_core(|core, state| {
+            state.event_handlers.dispatch_keyboard_event(core, event);
         });
     });
+}
+
+/// Delivers the keyboard events the frontend reported while the callback that
+/// holds the state was running, in order, with the lock and the holder mark
+/// still held, so they reach the core before the frontend's next callback.
+///
+/// When that callback left no core, the events are dropped: no core is built
+/// to receive them.
+fn deliver_deferred_keyboard_events(state: &mut CoreState) {
+    if !input::has_deferred_keyboard_events() {
+        return;
+    }
+    if state.core.is_none() {
+        input::drop_deferred_keyboard_events();
+        return;
+    }
+    let _named = NameStateHolder::enter("keyboard_event");
+    while let Some(event) = input::take_deferred_keyboard_event() {
+        dispatch_keyboard_event(state, event);
+    }
 }
 
 pub(crate) unsafe extern "C" fn proc_address_trampoline(
@@ -9785,6 +9831,162 @@ mod tests {
                 ),
             ]
         );
+
+        clear_global_test_core();
+    }
+
+    /// Runs a core twice under a frontend that reports a key press and its
+    /// release from each input poll. Returns how many events the listener had
+    /// received when each `run` ended, then the events.
+    fn run_twice_with_keys_reported_from_the_poll(
+        dispatch_in_run: bool,
+    ) -> (Vec<usize>, Vec<KeyboardEvent>) {
+        struct PollingKeyboardCore {
+            dispatch_in_run: bool,
+            events: Arc<Mutex<Vec<KeyboardEvent>>>,
+            /// How many events had arrived when each `run` ended.
+            seen_by_run_end: Arc<Mutex<Vec<usize>>>,
+        }
+
+        impl Core for PollingKeyboardCore {
+            fn system_info(&self) -> SystemInfo {
+                SystemInfo::new("polling-keyboard-test-core", "0.0.0")
+            }
+
+            fn av_info(&self) -> SystemAvInfo {
+                SystemAvInfo::default()
+            }
+
+            fn run(&mut self, runtime: &mut Runtime<'_>) {
+                runtime.poll_input();
+                if self.dispatch_in_run {
+                    runtime.dispatch_keyboard_events(self);
+                }
+                let seen = self
+                    .events
+                    .lock()
+                    .expect("keyboard event mutex poisoned")
+                    .len();
+                self.seen_by_run_end
+                    .lock()
+                    .expect("run record mutex poisoned")
+                    .push(seen);
+            }
+
+            fn configure_events(&mut self, events: &mut CoreEventConfig<Self>) {
+                events.add_keyboard_event_listener(Self::keyboard_event);
+            }
+        }
+
+        impl PollingKeyboardCore {
+            fn keyboard_event(&mut self, event: KeyboardEvent) {
+                self.events
+                    .lock()
+                    .expect("keyboard event mutex poisoned")
+                    .push(event);
+            }
+        }
+
+        /// A frontend that reports its keys from the input poll.
+        unsafe extern "C" fn report_keys_from_poll() {
+            let callback = captured_keyboard_callback()
+                .lock()
+                .expect("keyboard callback capture mutex poisoned")
+                .expect("keyboard callback should be registered")
+                .callback
+                .expect("keyboard callback function should be set");
+            // SAFETY: The callback takes plain values.
+            unsafe {
+                callback(true, KeyboardKey::A.as_raw(), 'a' as u32, 0);
+                callback(false, KeyboardKey::A.as_raw(), 0, 0);
+            }
+        }
+
+        let _guard = serial_test_guard();
+        reset_captured_keyboard_callback();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen_by_run_end = Arc::new(Mutex::new(Vec::new()));
+        install_global_test_core(PollingKeyboardCore {
+            dispatch_in_run,
+            events: Arc::clone(&events),
+            seen_by_run_end: Arc::clone(&seen_by_run_end),
+        });
+        __private::retro_set_environment(Some(frontend_services_env));
+        __private::retro_set_input_poll(Some(report_keys_from_poll));
+
+        retro_run_or_abort_on_deadlock();
+        retro_run_or_abort_on_deadlock();
+
+        clear_global_test_core();
+        let seen_by_run_end = seen_by_run_end
+            .lock()
+            .expect("run record mutex poisoned")
+            .clone();
+        let events = events
+            .lock()
+            .expect("keyboard event mutex poisoned")
+            .clone();
+        (seen_by_run_end, events)
+    }
+
+    /// What `run_twice_with_keys_reported_from_the_poll` reports in all.
+    fn keys_reported_from_two_polls() -> [KeyboardEvent; 4] {
+        let key_down = KeyboardEvent::new(
+            true,
+            KeyboardKey::A,
+            KeyboardCharacter::from_utf32('a' as u32),
+            KeyboardModifiers::empty(),
+        );
+        let key_up = KeyboardEvent::new(
+            false,
+            KeyboardKey::A,
+            KeyboardCharacter::from_utf32(0),
+            KeyboardModifiers::empty(),
+        );
+        [key_down, key_up, key_down, key_up]
+    }
+
+    #[test]
+    fn keyboard_events_reported_during_run_reach_the_core_after_it() {
+        let (seen_by_run_end, events) = run_twice_with_keys_reported_from_the_poll(false);
+
+        // A run's events arrive once it has returned, before the next run.
+        assert_eq!(seen_by_run_end, [0, 2]);
+        assert_eq!(events, keys_reported_from_two_polls());
+    }
+
+    #[test]
+    fn keyboard_events_dispatched_in_run_reach_the_core_before_it_ends() {
+        let (seen_by_run_end, events) = run_twice_with_keys_reported_from_the_poll(true);
+
+        assert_eq!(seen_by_run_end, [2, 4]);
+        // Each event once: none is left for the end of the run.
+        assert_eq!(events, keys_reported_from_two_polls());
+    }
+
+    #[test]
+    fn keyboard_events_deferred_past_the_core_are_dropped() {
+        let _guard = serial_test_guard();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        install_global_test_core(KeyboardRecordingCore {
+            calls: Arc::clone(&calls),
+        });
+
+        with_test_state(|state| {
+            // SAFETY: The trampoline takes plain values.
+            unsafe { keyboard_event_trampoline(true, KeyboardKey::A.as_raw(), 0, 0) };
+            // As `retro_deinit` leaves the state.
+            state.core = None;
+        });
+
+        assert!(!input::has_deferred_keyboard_events());
+        assert!(
+            calls
+                .lock()
+                .expect("keyboard event calls mutex poisoned")
+                .is_empty()
+        );
+        assert!(with_test_state(|state| state.core.is_none()));
 
         clear_global_test_core();
     }

@@ -147,7 +147,10 @@ Register event callbacks from `Core::configure_events`. Every callback receives
 Payload types keep libretro units but hide raw callback table details:
 
 - `KeyboardEvent` has `down`, `key`, `character`, and `modifiers`. Use
-  `KeyboardCharacter::as_char()` when you need layout-aware text.
+  `KeyboardCharacter::as_char()` when you need layout-aware text. An event the
+  frontend reports while a core callback is running, such as from the input
+  poll inside `run`, is delivered once that callback has returned, or earlier
+  when the callback calls `Runtime::dispatch_keyboard_events(self)`.
 - `AudioCallbackState` is `Active` or `Inactive`. The request callback has no
   extra payload; it means the frontend is asking the core to produce audio for
   callback-driven audio mode.

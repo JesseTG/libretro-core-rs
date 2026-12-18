@@ -5,6 +5,8 @@
 //! through `CoreEventConfig`.
 
 use enumflags2::{BitFlags, bitflags};
+use std::cell::RefCell;
+use std::collections::VecDeque;
 
 use crate::raw::{
     RETRO_DEVICE_ANALOG, RETRO_DEVICE_ID_ANALOG_X, RETRO_DEVICE_ID_ANALOG_Y,
@@ -764,6 +766,38 @@ impl KeyboardEvent {
             KeyboardModifiers::from_bits_truncate(modifiers),
         )
     }
+}
+
+thread_local! {
+    /// The keyboard events the frontend reported while a core callback was
+    /// running on this thread, oldest first.
+    static DEFERRED_KEYBOARD_EVENTS: RefCell<VecDeque<KeyboardEvent>> =
+        const { RefCell::new(VecDeque::new()) };
+}
+
+/// Keeps `event` for delivery on this thread once the running callback
+/// returns.
+pub(crate) fn defer_keyboard_event(event: KeyboardEvent) {
+    DEFERRED_KEYBOARD_EVENTS.with_borrow_mut(|queue| queue.push_back(event));
+}
+
+/// The fast check `enter_state` makes after every callback.
+pub(crate) fn has_deferred_keyboard_events() -> bool {
+    DEFERRED_KEYBOARD_EVENTS
+        .try_with(|queue| !queue.borrow().is_empty())
+        .unwrap_or(false)
+}
+
+/// Takes the oldest deferred keyboard event.
+pub(crate) fn take_deferred_keyboard_event() -> Option<KeyboardEvent> {
+    DEFERRED_KEYBOARD_EVENTS.with_borrow_mut(VecDeque::pop_front)
+}
+
+/// Drops the deferred keyboard events nobody can receive any more.
+pub(crate) fn drop_deferred_keyboard_events() {
+    // try_with: this also runs from a drop guard, which must not panic when
+    // the thread is being torn down.
+    let _ = DEFERRED_KEYBOARD_EVENTS.try_with(|queue| queue.borrow_mut().clear());
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
