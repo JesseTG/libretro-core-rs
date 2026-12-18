@@ -28,6 +28,7 @@ mod perf;
 mod raw;
 mod sensors;
 mod subsystem;
+mod unix_time;
 mod vfs;
 
 use netplay::NetpacketNotification;
@@ -140,10 +141,14 @@ pub use sensors::{
 pub use subsystem::{
     SubsystemId, SubsystemInfo, SubsystemMemoryInfo, SubsystemMemoryType, SubsystemRomInfo,
 };
+pub use unix_time::UnixTime;
 pub use vfs::{
-    VfsDirectory, VfsFile, VfsFileAccess, VfsFileAccessFlags, VfsFileAccessHint,
-    VfsFileAccessHints, VfsInterface, VfsInterfaceVersion, VfsMetadata, VfsSeekPosition,
-    VfsStatFlag, VfsStatFlags,
+    VfsAuthorizedLocation, VfsCopy, VfsCopyFlag, VfsCopyFlags, VfsCopyProgress, VfsCopyStatus,
+    VfsDirectory, VfsEntryMetadata, VfsFile, VfsFileAccess, VfsFileAccessFlags, VfsFileAccessHint,
+    VfsFileAccessHints, VfsFileIdentity, VfsFileOwner, VfsFileType, VfsInterface,
+    VfsInterfaceVersion, VfsLookup, VfsMetadata, VfsMetadata64, VfsSeekPosition, VfsStatFlag,
+    VfsStatFlags, VfsVerityStatus, VfsVolume, VfsVolumeFlag, VfsVolumeFlags, VfsVolumeKind,
+    VfsVolumeQueries, VfsVolumeQuery,
 };
 
 type CoreFactory = fn() -> CoreBundle;
@@ -1280,16 +1285,45 @@ impl<'a> Environment<'a> {
             (&mut info as *mut raw::retro_vfs_interface_info).cast::<c_void>(),
         );
         if ok && !info.iface.is_null() {
-            // SAFETY: On success, the frontend populated `iface` with a valid
-            // interface table. Copying the function pointers avoids borrowing
-            // frontend-owned storage through the public wrapper.
-            Some(VfsInterface::new(
-                VfsInterfaceVersion::new(info.required_interface_version),
-                unsafe { *info.iface },
-            ))
+            // SAFETY: On success, the frontend populated `iface` with an
+            // interface table of the version it reported. Copying the
+            // function pointers avoids borrowing frontend-owned storage
+            // through the public wrapper.
+            Some(unsafe {
+                VfsInterface::from_frontend(
+                    VfsInterfaceVersion::new(info.required_interface_version),
+                    info.iface,
+                )
+            })
         } else {
             None
         }
+    }
+
+    /// Locations the frontend lets the core reach through the VFS, such as
+    /// Android `saf://` trees.
+    pub fn vfs_authorized_locations(&mut self) -> Option<Vec<VfsAuthorizedLocation>> {
+        let mut raw = raw::retro_vfs_authorized_locations::default();
+        if !self.call_env(
+            raw::RETRO_ENVIRONMENT_GET_VFS_AUTHORIZED_LOCATIONS,
+            (&mut raw as *mut raw::retro_vfs_authorized_locations).cast::<c_void>(),
+        ) {
+            return None;
+        }
+        if raw.locations.is_null() || raw.count == 0 {
+            return Some(Vec::new());
+        }
+        // SAFETY: On success, the frontend points `locations` at `count`
+        // entries whose strings live until the call returns; they are copied
+        // here.
+        let locations = unsafe { std::slice::from_raw_parts(raw.locations, raw.count) };
+        Some(
+            locations
+                .iter()
+                // SAFETY: The frontend gives valid C strings, `label` nullable.
+                .filter_map(|location| unsafe { VfsAuthorizedLocation::from_raw(location) })
+                .collect(),
+        )
     }
 
     pub fn set_content_info_overrides(&mut self, overrides: &[ContentInfoOverride]) -> bool {
@@ -3714,6 +3748,25 @@ mod tests {
         dirent_get_name: Some(capture_vfs_dirent_get_name),
         dirent_is_dir: Some(capture_vfs_dirent_is_dir),
         closedir: Some(capture_vfs_closedir),
+        // The mock reports VFS v3, so these must never be copied.
+        stat_64: Some(capture_vfs_stat_64),
+        set_readonly: None,
+        get_mtime: None,
+        set_mtime: None,
+        copy_begin: None,
+        copy_step: None,
+        copy_close: None,
+        dirent_stat: None,
+        read_at: None,
+        write_at: None,
+        view: None,
+        map: None,
+        identity: None,
+        stat_identity: None,
+        volume: None,
+        stat_volume: None,
+        verity_measure: None,
+        verity_enable: None,
     };
 
     #[derive(Clone, Copy, Debug, Default)]
@@ -5890,6 +5943,34 @@ mod tests {
         (raw::RETRO_VFS_STAT_IS_VALID | raw::RETRO_VFS_STAT_IS_DIRECTORY) as i32
     }
 
+    unsafe extern "C" fn capture_vfs_stat_64(_path: *const c_char, size: *mut i64) -> i32 {
+        unsafe { *size = 8 };
+        raw::RETRO_VFS_STAT_IS_VALID as i32
+    }
+
+    unsafe extern "C" fn vfs_authorized_locations_env(command: u32, data: *mut c_void) -> bool {
+        if command != raw::RETRO_ENVIRONMENT_GET_VFS_AUTHORIZED_LOCATIONS {
+            return false;
+        }
+        let locations = Box::leak(Box::new([
+            raw::retro_vfs_authorized_location {
+                path: c"saf://tree/primary%3AGames".as_ptr(),
+                label: c"Games".as_ptr(),
+                flags: 0,
+            },
+            raw::retro_vfs_authorized_location {
+                path: c"saf://tree/primary%3ASaves".as_ptr(),
+                label: ptr::null(),
+                flags: 0,
+            },
+        ]));
+        let list = unsafe { data.cast::<raw::retro_vfs_authorized_locations>().as_mut() }
+            .expect("authorized locations must be non-null");
+        list.locations = locations.as_ptr();
+        list.count = locations.len();
+        true
+    }
+
     unsafe extern "C" fn capture_vfs_mkdir(path: *const c_char) -> i32 {
         captured_vfs_mkdirs()
             .lock()
@@ -7444,6 +7525,8 @@ mod tests {
         assert!(stat.flags.contains(VfsStatFlag::Valid));
         assert!(stat.flags.contains(VfsStatFlag::Directory));
         assert_eq!(stat.size, Some(8));
+        // A v3 table ends before `stat_64`, so it must not be read.
+        assert_eq!(vfs.stat_64("/tmp/test.bin"), None);
         assert!(vfs.remove_file("/tmp/remove.bin"));
         assert!(vfs.rename("/tmp/old.bin", "/tmp/new.bin"));
         assert!(vfs.create_dir("/tmp/new-dir"));
@@ -7510,6 +7593,33 @@ mod tests {
                 .expect("VFS dir close capture mutex poisoned"),
             1
         );
+    }
+
+    #[test]
+    fn vfs_authorized_locations_copy_frontend_strings() {
+        let mut state = CoreState::default();
+        state.callbacks.environment = Some(vfs_authorized_locations_env);
+        let mut env = Environment { state: &mut state };
+
+        assert_eq!(
+            env.vfs_authorized_locations(),
+            Some(vec![
+                VfsAuthorizedLocation {
+                    path: "saf://tree/primary%3AGames".to_string(),
+                    label: Some("Games".to_string()),
+                    flags: 0,
+                },
+                VfsAuthorizedLocation {
+                    path: "saf://tree/primary%3ASaves".to_string(),
+                    label: None,
+                    flags: 0,
+                },
+            ])
+        );
+
+        state.callbacks.environment = Some(vfs_env);
+        let mut env = Environment { state: &mut state };
+        assert_eq!(env.vfs_authorized_locations(), None);
     }
 
     #[test]

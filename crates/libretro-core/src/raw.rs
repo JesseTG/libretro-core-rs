@@ -174,6 +174,7 @@ pub const RETRO_ENVIRONMENT_GET_PLAYLIST_DIRECTORY: u32 = 79;
 pub const RETRO_ENVIRONMENT_GET_FILE_BROWSER_START_DIRECTORY: u32 = 80;
 pub const RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE: u32 = 81 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX: u32 = 82 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_VFS_AUTHORIZED_LOCATIONS: u32 = 93 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 
 pub const RETRO_AV_ENABLE_VIDEO: u32 = 1 << 0;
 pub const RETRO_AV_ENABLE_AUDIO: u32 = 1 << 1;
@@ -232,6 +233,26 @@ pub const RETRO_VFS_STAT_IS_VALID: u32 = 1 << 0;
 pub const RETRO_VFS_STAT_IS_DIRECTORY: u32 = 1 << 1;
 pub const RETRO_VFS_STAT_IS_CHARACTER_SPECIAL: u32 = 1 << 2;
 pub const RETRO_VFS_STAT_IS_READONLY: u32 = 1 << 3;
+pub const RETRO_VFS_COPY_OVERWRITE: u32 = 1 << 0;
+pub const RETRO_VFS_COPY_RUNNING: i32 = 0;
+pub const RETRO_VFS_COPY_DONE: i32 = 1;
+pub const RETRO_VFS_COPY_FAILED: i32 = -1;
+pub const RETRO_VFS_WRITE_AT_APPEND: i64 = -1;
+pub const RETRO_VFS_IDENTITY_REGULAR: u8 = 1;
+pub const RETRO_VFS_IDENTITY_DIRECTORY: u8 = 2;
+pub const RETRO_VFS_IDENTITY_OTHER: u8 = 3;
+pub const RETRO_VFS_IDENTITY_HAS_OWNER: u8 = 1 << 0;
+pub const RETRO_VFS_VOLUME_READ_ONLY: u8 = 1 << 0;
+pub const RETRO_VFS_VOLUME_CTIME_KEPT: u8 = 1 << 1;
+pub const RETRO_VFS_VOLUME_MOUNT: u8 = 1 << 2;
+pub const RETRO_VFS_VOLUME_FIXED: u8 = 1;
+pub const RETRO_VFS_VOLUME_REMOVABLE: u8 = 2;
+pub const RETRO_VFS_VOLUME_REMOTE: u8 = 3;
+pub const RETRO_VFS_VOLUME_RAM: u8 = 4;
+pub const RETRO_VFS_VOLUME_WANT_FLAGS: u32 = 1 << 0;
+pub const RETRO_VFS_VOLUME_WANT_MOUNT: u32 = 1 << 1;
+pub const RETRO_VFS_VOLUME_WANT_KIND: u32 = 1 << 2;
+pub const RETRO_VFS_VERITY_MAX: usize = 64;
 pub const RETRO_SENSOR_ACCELEROMETER_X: u32 = 0;
 pub const RETRO_SENSOR_ACCELEROMETER_Y: u32 = 1;
 pub const RETRO_SENSOR_ACCELEROMETER_Z: u32 = 2;
@@ -423,6 +444,81 @@ pub type retro_vfs_dirent_is_dir_t =
     Option<unsafe extern "C" fn(dirstream: *mut retro_vfs_dir_handle) -> bool>;
 pub type retro_vfs_closedir_t =
     Option<unsafe extern "C" fn(dirstream: *mut retro_vfs_dir_handle) -> i32>;
+pub type retro_vfs_stat_64_t =
+    Option<unsafe extern "C" fn(path: *const c_char, size: *mut i64) -> i32>;
+pub type retro_vfs_set_readonly_t =
+    Option<unsafe extern "C" fn(path: *const c_char, readonly: i32) -> i32>;
+pub type retro_vfs_get_mtime_t =
+    Option<unsafe extern "C" fn(path: *const c_char, mtime: *mut i64) -> i32>;
+pub type retro_vfs_set_mtime_t =
+    Option<unsafe extern "C" fn(path: *const c_char, mtime: i64) -> i32>;
+pub type retro_vfs_copy_begin_t = Option<
+    unsafe extern "C" fn(
+        src: *const c_char,
+        dst: *const c_char,
+        flags: u32,
+    ) -> *mut retro_vfs_copy_handle,
+>;
+pub type retro_vfs_copy_step_t = Option<
+    unsafe extern "C" fn(
+        handle: *mut retro_vfs_copy_handle,
+        max_bytes: i64,
+        bytes_done: *mut i64,
+        bytes_total: *mut i64,
+    ) -> i32,
+>;
+pub type retro_vfs_copy_close_t =
+    Option<unsafe extern "C" fn(handle: *mut retro_vfs_copy_handle) -> i32>;
+pub type retro_vfs_dirent_stat_t = Option<
+    unsafe extern "C" fn(
+        dirstream: *mut retro_vfs_dir_handle,
+        size: *mut i64,
+        mtime: *mut i64,
+    ) -> i32,
+>;
+pub type retro_vfs_read_at_t = Option<
+    unsafe extern "C" fn(
+        stream: *mut retro_vfs_file_handle,
+        s: *mut c_void,
+        len: u64,
+        offset: i64,
+    ) -> i64,
+>;
+pub type retro_vfs_write_at_t = Option<
+    unsafe extern "C" fn(
+        stream: *mut retro_vfs_file_handle,
+        s: *const c_void,
+        len: u64,
+        offset: i64,
+    ) -> i64,
+>;
+pub type retro_vfs_view_t = Option<
+    unsafe extern "C" fn(stream: *mut retro_vfs_file_handle, len: u64, ptr: *mut *const u8) -> i64,
+>;
+pub type retro_vfs_map_t =
+    Option<unsafe extern "C" fn(stream: *mut retro_vfs_file_handle, len: *mut i64) -> *const u8>;
+pub type retro_vfs_identity_t = Option<
+    unsafe extern "C" fn(
+        stream: *mut retro_vfs_file_handle,
+        id: *mut retro_vfs_file_identity,
+    ) -> bool,
+>;
+pub type retro_vfs_stat_identity_t =
+    Option<unsafe extern "C" fn(path: *const c_char, id: *mut retro_vfs_file_identity) -> i32>;
+pub type retro_vfs_volume_t = Option<
+    unsafe extern "C" fn(
+        stream: *mut retro_vfs_file_handle,
+        want: u32,
+        vol: *mut retro_vfs_volume,
+    ) -> bool,
+>;
+pub type retro_vfs_stat_volume_t =
+    Option<unsafe extern "C" fn(path: *const c_char, want: u32, vol: *mut retro_vfs_volume) -> i32>;
+pub type retro_vfs_verity_measure_t = Option<
+    unsafe extern "C" fn(stream: *mut retro_vfs_file_handle, digest: *mut u8, cap: usize) -> usize,
+>;
+pub type retro_vfs_verity_enable_t =
+    Option<unsafe extern "C" fn(stream: *mut retro_vfs_file_handle) -> i32>;
 pub type retro_perf_tick_t = u64;
 pub type retro_time_t = i64;
 pub type retro_perf_get_time_usec_t = Option<unsafe extern "C" fn() -> retro_time_t>;
@@ -1023,6 +1119,12 @@ pub struct retro_vfs_dir_handle {
 }
 
 #[repr(C)]
+#[derive(Debug)]
+pub struct retro_vfs_copy_handle {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct retro_microphone_params {
     pub rate: u32,
@@ -1062,6 +1164,24 @@ pub struct retro_vfs_interface {
     pub dirent_get_name: retro_vfs_dirent_get_name_t,
     pub dirent_is_dir: retro_vfs_dirent_is_dir_t,
     pub closedir: retro_vfs_closedir_t,
+    pub stat_64: retro_vfs_stat_64_t,
+    pub set_readonly: retro_vfs_set_readonly_t,
+    pub get_mtime: retro_vfs_get_mtime_t,
+    pub set_mtime: retro_vfs_set_mtime_t,
+    pub copy_begin: retro_vfs_copy_begin_t,
+    pub copy_step: retro_vfs_copy_step_t,
+    pub copy_close: retro_vfs_copy_close_t,
+    pub dirent_stat: retro_vfs_dirent_stat_t,
+    pub read_at: retro_vfs_read_at_t,
+    pub write_at: retro_vfs_write_at_t,
+    pub view: retro_vfs_view_t,
+    pub map: retro_vfs_map_t,
+    pub identity: retro_vfs_identity_t,
+    pub stat_identity: retro_vfs_stat_identity_t,
+    pub volume: retro_vfs_volume_t,
+    pub stat_volume: retro_vfs_stat_volume_t,
+    pub verity_measure: retro_vfs_verity_measure_t,
+    pub verity_enable: retro_vfs_verity_enable_t,
 }
 
 #[repr(C)]
@@ -1069,6 +1189,47 @@ pub struct retro_vfs_interface {
 pub struct retro_vfs_interface_info {
     pub required_interface_version: u32,
     pub iface: *mut retro_vfs_interface,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct retro_vfs_file_identity {
+    pub dev: u64,
+    pub size: u64,
+    pub mtime: i64,
+    pub ctime: i64,
+    pub mtime_nsec: u32,
+    pub ctime_nsec: u32,
+    pub id: [u8; 16],
+    pub uid: u32,
+    pub gid: u32,
+    pub perm: u16,
+    /// C field `type`.
+    pub file_type: u8,
+    pub flags: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct retro_vfs_volume {
+    pub mount: u64,
+    pub kind: u8,
+    pub flags: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct retro_vfs_authorized_location {
+    pub path: *const c_char,
+    pub label: *const c_char,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct retro_vfs_authorized_locations {
+    pub locations: *const retro_vfs_authorized_location,
+    pub count: usize,
 }
 
 #[repr(C)]
@@ -1361,14 +1522,14 @@ const fn max_usize(a: usize, b: usize) -> usize {
     if a > b { a } else { b }
 }
 
-// i386 System V aligns 64-bit scalars to 4 bytes inside structs; Windows
-// aligns them to 8.
-#[cfg(all(target_pointer_width = "32", target_arch = "x86"))]
-const fn by_u64_align(system_v: usize, windows: usize) -> usize {
+// 32-bit ABIs differ in how they align 64-bit scalars inside structs: i386
+// System V uses 4 bytes; Windows and ARM EABI use 8.
+#[cfg(target_pointer_width = "32")]
+const fn by_u64_align(align4: usize, align8: usize) -> usize {
     if std::mem::align_of::<u64>() == 4 {
-        system_v
+        align4
     } else {
-        windows
+        align8
     }
 }
 
@@ -1608,7 +1769,7 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_microphone_interface, get_mic_state) == 20);
     assert!(std::mem::offset_of!(retro_microphone_interface, read_mic) == 24);
 
-    assert!(std::mem::size_of::<retro_vfs_interface>() == 76);
+    assert!(std::mem::size_of::<retro_vfs_interface>() == 148);
     assert!(std::mem::align_of::<retro_vfs_interface>() == 4);
     assert!(std::mem::offset_of!(retro_vfs_interface, get_path) == 0);
     assert!(std::mem::offset_of!(retro_vfs_interface, open) == 4);
@@ -1629,11 +1790,61 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_vfs_interface, dirent_get_name) == 64);
     assert!(std::mem::offset_of!(retro_vfs_interface, dirent_is_dir) == 68);
     assert!(std::mem::offset_of!(retro_vfs_interface, closedir) == 72);
+    assert!(std::mem::offset_of!(retro_vfs_interface, stat_64) == 76);
+    assert!(std::mem::offset_of!(retro_vfs_interface, set_readonly) == 80);
+    assert!(std::mem::offset_of!(retro_vfs_interface, get_mtime) == 84);
+    assert!(std::mem::offset_of!(retro_vfs_interface, set_mtime) == 88);
+    assert!(std::mem::offset_of!(retro_vfs_interface, copy_begin) == 92);
+    assert!(std::mem::offset_of!(retro_vfs_interface, copy_step) == 96);
+    assert!(std::mem::offset_of!(retro_vfs_interface, copy_close) == 100);
+    assert!(std::mem::offset_of!(retro_vfs_interface, dirent_stat) == 104);
+    assert!(std::mem::offset_of!(retro_vfs_interface, read_at) == 108);
+    assert!(std::mem::offset_of!(retro_vfs_interface, write_at) == 112);
+    assert!(std::mem::offset_of!(retro_vfs_interface, view) == 116);
+    assert!(std::mem::offset_of!(retro_vfs_interface, map) == 120);
+    assert!(std::mem::offset_of!(retro_vfs_interface, identity) == 124);
+    assert!(std::mem::offset_of!(retro_vfs_interface, stat_identity) == 128);
+    assert!(std::mem::offset_of!(retro_vfs_interface, volume) == 132);
+    assert!(std::mem::offset_of!(retro_vfs_interface, stat_volume) == 136);
+    assert!(std::mem::offset_of!(retro_vfs_interface, verity_measure) == 140);
+    assert!(std::mem::offset_of!(retro_vfs_interface, verity_enable) == 144);
 
     assert!(std::mem::size_of::<retro_vfs_interface_info>() == 8);
     assert!(std::mem::align_of::<retro_vfs_interface_info>() == 4);
     assert!(std::mem::offset_of!(retro_vfs_interface_info, required_interface_version) == 0);
     assert!(std::mem::offset_of!(retro_vfs_interface_info, iface) == 4);
+
+    assert!(std::mem::size_of::<retro_vfs_file_identity>() == by_u64_align(68, 72));
+    assert!(std::mem::align_of::<retro_vfs_file_identity>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, dev) == 0);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, size) == 8);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, mtime) == 16);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, ctime) == 24);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, mtime_nsec) == 32);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, ctime_nsec) == 36);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, id) == 40);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, uid) == 56);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, gid) == 60);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, perm) == 64);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, file_type) == 66);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, flags) == 67);
+
+    assert!(std::mem::size_of::<retro_vfs_volume>() == by_u64_align(12, 16));
+    assert!(std::mem::align_of::<retro_vfs_volume>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_vfs_volume, mount) == 0);
+    assert!(std::mem::offset_of!(retro_vfs_volume, kind) == 8);
+    assert!(std::mem::offset_of!(retro_vfs_volume, flags) == 9);
+
+    assert!(std::mem::size_of::<retro_vfs_authorized_location>() == 12);
+    assert!(std::mem::align_of::<retro_vfs_authorized_location>() == 4);
+    assert!(std::mem::offset_of!(retro_vfs_authorized_location, path) == 0);
+    assert!(std::mem::offset_of!(retro_vfs_authorized_location, label) == 4);
+    assert!(std::mem::offset_of!(retro_vfs_authorized_location, flags) == 8);
+
+    assert!(std::mem::size_of::<retro_vfs_authorized_locations>() == 8);
+    assert!(std::mem::align_of::<retro_vfs_authorized_locations>() == 4);
+    assert!(std::mem::offset_of!(retro_vfs_authorized_locations, locations) == 0);
+    assert!(std::mem::offset_of!(retro_vfs_authorized_locations, count) == 4);
 
     assert!(std::mem::size_of::<retro_midi_interface>() == 20);
     assert!(std::mem::align_of::<retro_midi_interface>() == 4);
@@ -2099,7 +2310,7 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_microphone_interface, get_mic_state) == 20);
     assert!(std::mem::offset_of!(retro_microphone_interface, read_mic) == 24);
 
-    assert!(std::mem::size_of::<retro_vfs_interface>() == 76);
+    assert!(std::mem::size_of::<retro_vfs_interface>() == 148);
     assert!(std::mem::align_of::<retro_vfs_interface>() == 4);
     assert!(std::mem::offset_of!(retro_vfs_interface, get_path) == 0);
     assert!(std::mem::offset_of!(retro_vfs_interface, open) == 4);
@@ -2120,11 +2331,61 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_vfs_interface, dirent_get_name) == 64);
     assert!(std::mem::offset_of!(retro_vfs_interface, dirent_is_dir) == 68);
     assert!(std::mem::offset_of!(retro_vfs_interface, closedir) == 72);
+    assert!(std::mem::offset_of!(retro_vfs_interface, stat_64) == 76);
+    assert!(std::mem::offset_of!(retro_vfs_interface, set_readonly) == 80);
+    assert!(std::mem::offset_of!(retro_vfs_interface, get_mtime) == 84);
+    assert!(std::mem::offset_of!(retro_vfs_interface, set_mtime) == 88);
+    assert!(std::mem::offset_of!(retro_vfs_interface, copy_begin) == 92);
+    assert!(std::mem::offset_of!(retro_vfs_interface, copy_step) == 96);
+    assert!(std::mem::offset_of!(retro_vfs_interface, copy_close) == 100);
+    assert!(std::mem::offset_of!(retro_vfs_interface, dirent_stat) == 104);
+    assert!(std::mem::offset_of!(retro_vfs_interface, read_at) == 108);
+    assert!(std::mem::offset_of!(retro_vfs_interface, write_at) == 112);
+    assert!(std::mem::offset_of!(retro_vfs_interface, view) == 116);
+    assert!(std::mem::offset_of!(retro_vfs_interface, map) == 120);
+    assert!(std::mem::offset_of!(retro_vfs_interface, identity) == 124);
+    assert!(std::mem::offset_of!(retro_vfs_interface, stat_identity) == 128);
+    assert!(std::mem::offset_of!(retro_vfs_interface, volume) == 132);
+    assert!(std::mem::offset_of!(retro_vfs_interface, stat_volume) == 136);
+    assert!(std::mem::offset_of!(retro_vfs_interface, verity_measure) == 140);
+    assert!(std::mem::offset_of!(retro_vfs_interface, verity_enable) == 144);
 
     assert!(std::mem::size_of::<retro_vfs_interface_info>() == 8);
     assert!(std::mem::align_of::<retro_vfs_interface_info>() == 4);
     assert!(std::mem::offset_of!(retro_vfs_interface_info, required_interface_version) == 0);
     assert!(std::mem::offset_of!(retro_vfs_interface_info, iface) == 4);
+
+    assert!(std::mem::size_of::<retro_vfs_file_identity>() == by_u64_align(68, 72));
+    assert!(std::mem::align_of::<retro_vfs_file_identity>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, dev) == 0);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, size) == 8);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, mtime) == 16);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, ctime) == 24);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, mtime_nsec) == 32);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, ctime_nsec) == 36);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, id) == 40);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, uid) == 56);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, gid) == 60);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, perm) == 64);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, file_type) == 66);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, flags) == 67);
+
+    assert!(std::mem::size_of::<retro_vfs_volume>() == by_u64_align(12, 16));
+    assert!(std::mem::align_of::<retro_vfs_volume>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_vfs_volume, mount) == 0);
+    assert!(std::mem::offset_of!(retro_vfs_volume, kind) == 8);
+    assert!(std::mem::offset_of!(retro_vfs_volume, flags) == 9);
+
+    assert!(std::mem::size_of::<retro_vfs_authorized_location>() == 12);
+    assert!(std::mem::align_of::<retro_vfs_authorized_location>() == 4);
+    assert!(std::mem::offset_of!(retro_vfs_authorized_location, path) == 0);
+    assert!(std::mem::offset_of!(retro_vfs_authorized_location, label) == 4);
+    assert!(std::mem::offset_of!(retro_vfs_authorized_location, flags) == 8);
+
+    assert!(std::mem::size_of::<retro_vfs_authorized_locations>() == 8);
+    assert!(std::mem::align_of::<retro_vfs_authorized_locations>() == 4);
+    assert!(std::mem::offset_of!(retro_vfs_authorized_locations, locations) == 0);
+    assert!(std::mem::offset_of!(retro_vfs_authorized_locations, count) == 4);
 
     assert!(std::mem::size_of::<retro_midi_interface>() == 20);
     assert!(std::mem::align_of::<retro_midi_interface>() == 4);
@@ -2520,7 +2781,7 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_microphone_interface, get_mic_state) == 40);
     assert!(std::mem::offset_of!(retro_microphone_interface, read_mic) == 48);
 
-    assert!(std::mem::size_of::<retro_vfs_interface>() == 152);
+    assert!(std::mem::size_of::<retro_vfs_interface>() == 296);
     assert!(std::mem::align_of::<retro_vfs_interface>() == 8);
     assert!(std::mem::offset_of!(retro_vfs_interface, get_path) == 0);
     assert!(std::mem::offset_of!(retro_vfs_interface, open) == 8);
@@ -2541,11 +2802,61 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_vfs_interface, dirent_get_name) == 128);
     assert!(std::mem::offset_of!(retro_vfs_interface, dirent_is_dir) == 136);
     assert!(std::mem::offset_of!(retro_vfs_interface, closedir) == 144);
+    assert!(std::mem::offset_of!(retro_vfs_interface, stat_64) == 152);
+    assert!(std::mem::offset_of!(retro_vfs_interface, set_readonly) == 160);
+    assert!(std::mem::offset_of!(retro_vfs_interface, get_mtime) == 168);
+    assert!(std::mem::offset_of!(retro_vfs_interface, set_mtime) == 176);
+    assert!(std::mem::offset_of!(retro_vfs_interface, copy_begin) == 184);
+    assert!(std::mem::offset_of!(retro_vfs_interface, copy_step) == 192);
+    assert!(std::mem::offset_of!(retro_vfs_interface, copy_close) == 200);
+    assert!(std::mem::offset_of!(retro_vfs_interface, dirent_stat) == 208);
+    assert!(std::mem::offset_of!(retro_vfs_interface, read_at) == 216);
+    assert!(std::mem::offset_of!(retro_vfs_interface, write_at) == 224);
+    assert!(std::mem::offset_of!(retro_vfs_interface, view) == 232);
+    assert!(std::mem::offset_of!(retro_vfs_interface, map) == 240);
+    assert!(std::mem::offset_of!(retro_vfs_interface, identity) == 248);
+    assert!(std::mem::offset_of!(retro_vfs_interface, stat_identity) == 256);
+    assert!(std::mem::offset_of!(retro_vfs_interface, volume) == 264);
+    assert!(std::mem::offset_of!(retro_vfs_interface, stat_volume) == 272);
+    assert!(std::mem::offset_of!(retro_vfs_interface, verity_measure) == 280);
+    assert!(std::mem::offset_of!(retro_vfs_interface, verity_enable) == 288);
 
     assert!(std::mem::size_of::<retro_vfs_interface_info>() == 16);
     assert!(std::mem::align_of::<retro_vfs_interface_info>() == 8);
     assert!(std::mem::offset_of!(retro_vfs_interface_info, required_interface_version) == 0);
     assert!(std::mem::offset_of!(retro_vfs_interface_info, iface) == 8);
+
+    assert!(std::mem::size_of::<retro_vfs_file_identity>() == 72);
+    assert!(std::mem::align_of::<retro_vfs_file_identity>() == 8);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, dev) == 0);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, size) == 8);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, mtime) == 16);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, ctime) == 24);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, mtime_nsec) == 32);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, ctime_nsec) == 36);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, id) == 40);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, uid) == 56);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, gid) == 60);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, perm) == 64);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, file_type) == 66);
+    assert!(std::mem::offset_of!(retro_vfs_file_identity, flags) == 67);
+
+    assert!(std::mem::size_of::<retro_vfs_volume>() == 16);
+    assert!(std::mem::align_of::<retro_vfs_volume>() == 8);
+    assert!(std::mem::offset_of!(retro_vfs_volume, mount) == 0);
+    assert!(std::mem::offset_of!(retro_vfs_volume, kind) == 8);
+    assert!(std::mem::offset_of!(retro_vfs_volume, flags) == 9);
+
+    assert!(std::mem::size_of::<retro_vfs_authorized_location>() == 24);
+    assert!(std::mem::align_of::<retro_vfs_authorized_location>() == 8);
+    assert!(std::mem::offset_of!(retro_vfs_authorized_location, path) == 0);
+    assert!(std::mem::offset_of!(retro_vfs_authorized_location, label) == 8);
+    assert!(std::mem::offset_of!(retro_vfs_authorized_location, flags) == 16);
+
+    assert!(std::mem::size_of::<retro_vfs_authorized_locations>() == 16);
+    assert!(std::mem::align_of::<retro_vfs_authorized_locations>() == 8);
+    assert!(std::mem::offset_of!(retro_vfs_authorized_locations, locations) == 0);
+    assert!(std::mem::offset_of!(retro_vfs_authorized_locations, count) == 8);
 
     assert!(std::mem::size_of::<retro_midi_interface>() == 40);
     assert!(std::mem::align_of::<retro_midi_interface>() == 8);
