@@ -10,8 +10,8 @@ kind.enum=22
 kind.function=25
 kind.struct=99
 kind.typedef=126
-status.missing=267
-status.typed-wrapper=424
+status.missing=255
+status.typed-wrapper=436
 total=691
 -->
 

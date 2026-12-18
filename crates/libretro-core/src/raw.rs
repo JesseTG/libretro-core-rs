@@ -17,6 +17,7 @@ pub const RETRO_DEVICE_KEYBOARD: u32 = 3;
 pub const RETRO_DEVICE_LIGHTGUN: u32 = 4;
 pub const RETRO_DEVICE_ANALOG: u32 = 5;
 pub const RETRO_DEVICE_POINTER: u32 = 6;
+pub const RETRO_DEVICE_TOUCHPAD: u32 = 7;
 
 pub const RETRO_DEVICE_ID_JOYPAD_B: u32 = 0;
 pub const RETRO_DEVICE_ID_JOYPAD_Y: u32 = 1;
@@ -223,12 +224,14 @@ pub const RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING: u32 = 1 << 2;
 #[allow(dead_code)]
 pub const RETRO_VFS_FILE_ACCESS_HINT_NONE: u32 = 0;
 pub const RETRO_VFS_FILE_ACCESS_HINT_FREQUENT_ACCESS: u32 = 1 << 0;
+pub const RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK: u32 = 1 << 1;
 pub const RETRO_VFS_SEEK_POSITION_START: i32 = 0;
 pub const RETRO_VFS_SEEK_POSITION_CURRENT: i32 = 1;
 pub const RETRO_VFS_SEEK_POSITION_END: i32 = 2;
 pub const RETRO_VFS_STAT_IS_VALID: u32 = 1 << 0;
 pub const RETRO_VFS_STAT_IS_DIRECTORY: u32 = 1 << 1;
 pub const RETRO_VFS_STAT_IS_CHARACTER_SPECIAL: u32 = 1 << 2;
+pub const RETRO_VFS_STAT_IS_READONLY: u32 = 1 << 3;
 pub const RETRO_SENSOR_ACCELEROMETER_X: u32 = 0;
 pub const RETRO_SENSOR_ACCELEROMETER_Y: u32 = 1;
 pub const RETRO_SENSOR_ACCELEROMETER_Z: u32 = 2;
@@ -258,6 +261,15 @@ pub const RETRO_SIMD_POPCNT: u64 = 1 << 18;
 pub const RETRO_SIMD_MOVBE: u64 = 1 << 19;
 pub const RETRO_SIMD_CMOV: u64 = 1 << 20;
 pub const RETRO_SIMD_ASIMD: u64 = 1 << 21;
+pub const RETRO_SIMD_AVX512: u64 = 1 << 22;
+pub const RETRO_SIMD_LZCNT: u64 = 1 << 23;
+pub const RETRO_SIMD_PCLMUL: u64 = 1 << 24;
+pub const RETRO_SIMD_CRC32: u64 = 1 << 25;
+pub const RETRO_SIMD_SHA512: u64 = 1 << 26;
+pub const RETRO_SIMD_SHA1: u64 = 1 << 27;
+pub const RETRO_SIMD_SHA256: u64 = 1 << 28;
+pub const RETRO_SIMD_FMA3: u64 = 1 << 29;
+pub const RETRO_SIMD_FMA4: u64 = 1 << 30;
 
 pub const RETRO_HW_FRAME_BUFFER_VALID: *const c_void = usize::MAX as *const c_void;
 
@@ -440,6 +452,8 @@ pub enum retro_hw_context_type {
     D3d10 = 8,
     D3d12 = 9,
     D3d9 = 10,
+    Rsx = 11,
+    Deko3d = 12,
 }
 
 #[repr(i32)]
@@ -451,12 +465,16 @@ pub enum retro_hw_render_interface_type {
     D3d11 = 3,
     D3d12 = 4,
     GskitPs2 = 5,
+    Rsx = 6,
+    Deko3d = 7,
 }
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum retro_hw_render_context_negotiation_interface_type {
     Vulkan = 0,
+    D3d12 = 1,
+    D3d11 = 2,
 }
 
 #[repr(i32)]
@@ -466,6 +484,9 @@ pub enum retro_pixel_format {
     _0Rgb1555 = 0,
     Xrgb8888 = 1,
     Rgb565 = 2,
+    Xrgb2101010 = 3,
+    Hdr10_2101010 = 4,
+    ScrgbRgba16f = 5,
 }
 
 #[repr(u32)]
@@ -545,6 +566,7 @@ pub enum retro_savestate_context {
     RunaheadSameInstance = 1,
     RunaheadSameBinary = 2,
     RollbackNetplay = 3,
+    SameInstanceManaged = 4,
     Unknown = i32::MAX,
 }
 
@@ -589,6 +611,7 @@ pub enum retro_language {
     Galician = 33,
     Norwegian = 34,
     Irish = 35,
+    Thai = 36,
 }
 
 const _: () = {

@@ -38,6 +38,9 @@ pub type VfsFileAccessFlags = BitFlags<VfsFileAccess>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VfsFileAccessHint {
     FrequentAccess = raw::RETRO_VFS_FILE_ACCESS_HINT_FREQUENT_ACCESS,
+    /// The file is read once, start to finish, then closed. Only meaningful
+    /// with `VfsFileAccess::Read`.
+    SequentialBulk = raw::RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK,
 }
 
 pub type VfsFileAccessHints = BitFlags<VfsFileAccessHint>;
@@ -66,6 +69,9 @@ pub enum VfsStatFlag {
     Valid = raw::RETRO_VFS_STAT_IS_VALID,
     Directory = raw::RETRO_VFS_STAT_IS_DIRECTORY,
     CharacterSpecial = raw::RETRO_VFS_STAT_IS_CHARACTER_SPECIAL,
+    /// The current user cannot write to the path. Set by VFS v5 frontends
+    /// that can tell.
+    Readonly = raw::RETRO_VFS_STAT_IS_READONLY,
 }
 
 pub type VfsStatFlags = BitFlags<VfsStatFlag>;
@@ -368,6 +374,14 @@ mod tests {
         assert_eq!(
             VfsFileAccessHints::from(VfsFileAccessHint::FrequentAccess).bits(),
             raw::RETRO_VFS_FILE_ACCESS_HINT_FREQUENT_ACCESS
+        );
+        assert_eq!(
+            VfsFileAccessHints::from(VfsFileAccessHint::SequentialBulk).bits(),
+            raw::RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK
+        );
+        assert_eq!(
+            VfsStatFlags::from(VfsStatFlag::Readonly).bits(),
+            raw::RETRO_VFS_STAT_IS_READONLY
         );
         assert_eq!(
             VfsSeekPosition::End.as_raw(),

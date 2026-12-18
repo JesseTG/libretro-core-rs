@@ -30,7 +30,7 @@ use crate::raw::{
     RETRO_DEVICE_INDEX_ANALOG_BUTTON, RETRO_DEVICE_INDEX_ANALOG_LEFT,
     RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_JOYPAD, RETRO_DEVICE_KEYBOARD,
     RETRO_DEVICE_LIGHTGUN, RETRO_DEVICE_MASK, RETRO_DEVICE_MOUSE, RETRO_DEVICE_NONE,
-    RETRO_DEVICE_POINTER, RETRO_DEVICE_TYPE_SHIFT,
+    RETRO_DEVICE_POINTER, RETRO_DEVICE_TOUCHPAD, RETRO_DEVICE_TYPE_SHIFT,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -182,6 +182,7 @@ pub enum InputDeviceCapability {
     Lightgun = 1u64 << RETRO_DEVICE_LIGHTGUN,
     Analog = 1u64 << RETRO_DEVICE_ANALOG,
     Pointer = 1u64 << RETRO_DEVICE_POINTER,
+    Touchpad = 1u64 << RETRO_DEVICE_TOUCHPAD,
 }
 
 pub type InputDeviceCapabilities = BitFlags<InputDeviceCapability>;
@@ -195,6 +196,7 @@ impl InputDeviceCapability {
             Self::Lightgun => ControllerDevice::Lightgun,
             Self::Analog => ControllerDevice::Analog,
             Self::Pointer => ControllerDevice::Pointer,
+            Self::Touchpad => ControllerDevice::Touchpad,
         }
     }
 }
@@ -1028,6 +1030,8 @@ pub enum ControllerDevice {
     Lightgun,
     Analog,
     Pointer,
+    /// A controller's touchpad, such as a DualShock 4's; not the screen.
+    Touchpad,
     Subclass(ControllerDeviceSubclass),
     Unknown(u32),
 }
@@ -1056,6 +1060,7 @@ impl ControllerDevice {
             RETRO_DEVICE_LIGHTGUN => Some(Self::Lightgun),
             RETRO_DEVICE_ANALOG => Some(Self::Analog),
             RETRO_DEVICE_POINTER => Some(Self::Pointer),
+            RETRO_DEVICE_TOUCHPAD => Some(Self::Touchpad),
             _ => None,
         }
     }
@@ -1069,6 +1074,7 @@ impl ControllerDevice {
             Self::Lightgun => RETRO_DEVICE_LIGHTGUN,
             Self::Analog => RETRO_DEVICE_ANALOG,
             Self::Pointer => RETRO_DEVICE_POINTER,
+            Self::Touchpad => RETRO_DEVICE_TOUCHPAD,
             Self::Subclass(device) => device.as_raw(),
             Self::Unknown(device) => device,
         }
@@ -1395,6 +1401,7 @@ mod tests {
             ControllerDevice::Lightgun,
             ControllerDevice::Analog,
             ControllerDevice::Pointer,
+            ControllerDevice::Touchpad,
         ];
 
         for device in devices {
@@ -1499,6 +1506,14 @@ mod tests {
         assert_eq!(
             InputDeviceCapability::Pointer.device(),
             ControllerDevice::Pointer
+        );
+        assert_eq!(
+            InputDeviceCapability::Touchpad.device(),
+            ControllerDevice::Touchpad
+        );
+        assert_eq!(
+            InputDeviceCapabilities::from(InputDeviceCapability::Touchpad).bits(),
+            1 << RETRO_DEVICE_TOUCHPAD
         );
     }
 

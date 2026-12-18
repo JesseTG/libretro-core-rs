@@ -439,6 +439,7 @@ pub enum Language {
     Galician,
     Norwegian,
     Irish,
+    Thai,
     Unknown(i32),
 }
 
@@ -481,6 +482,7 @@ impl Language {
             33 => Self::Galician,
             34 => Self::Norwegian,
             35 => Self::Irish,
+            36 => Self::Thai,
             other => Self::Unknown(other),
         }
     }
@@ -523,6 +525,7 @@ impl Language {
             Self::Galician => 33,
             Self::Norwegian => 34,
             Self::Irish => 35,
+            Self::Thai => 36,
             Self::Unknown(language) => language,
         }
     }
@@ -1375,6 +1378,7 @@ mod tests {
             Language::Galician,
             Language::Norwegian,
             Language::Irish,
+            Language::Thai,
         ];
 
         for language in languages {

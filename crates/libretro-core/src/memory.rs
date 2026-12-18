@@ -453,6 +453,10 @@ pub enum SavestateContext {
     RunaheadSameInstance,
     RunaheadSameBinary,
     RollbackNetplay,
+    /// A managed save or load of a core whose
+    /// `Environment::set_savestate_lifetime` was accepted: the state stays in
+    /// this core instance and may refer to its resources.
+    SameInstanceManaged,
     Unknown(i32),
 }
 
@@ -463,6 +467,7 @@ impl SavestateContext {
             1 => Self::RunaheadSameInstance,
             2 => Self::RunaheadSameBinary,
             3 => Self::RollbackNetplay,
+            4 => Self::SameInstanceManaged,
             other => Self::Unknown(other),
         }
     }
@@ -473,6 +478,7 @@ impl SavestateContext {
             Self::RunaheadSameInstance => 1,
             Self::RunaheadSameBinary => 2,
             Self::RollbackNetplay => 3,
+            Self::SameInstanceManaged => 4,
             Self::Unknown(context) => context,
         }
     }
@@ -621,6 +627,7 @@ mod tests {
             SavestateContext::RunaheadSameInstance,
             SavestateContext::RunaheadSameBinary,
             SavestateContext::RollbackNetplay,
+            SavestateContext::SameInstanceManaged,
         ];
 
         for context in contexts {
