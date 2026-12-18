@@ -339,6 +339,88 @@ what is waiting (the stop included) and returns `false` without polling.
 `unsequenced()`, and `with_flush_hint(true)` sends it and everything queued
 before it at once.
 
+## Link Cables
+
+A frontend can run several consoles in one process and join their link
+ports: cables, infrared, radios and shared networks. It arbitrates emulated
+time and moves payloads; the wire protocol stays in the core. Ask for the
+bus in `load_game` with the core's ports, and attach the ones in use:
+
+```rust,ignore
+const SERIAL: LinkProtocol = LinkProtocol::new(c"example-sio");
+const CLOCK: NonZeroU64 = NonZeroU64::new(4_194_304).unwrap();
+
+fn load_game(&mut self, game: Option<GameInfo<'_>>, runtime: &mut Runtime<'_>) -> bool {
+    let cable = LinkPortInfo {
+        max_ports: NonZeroU8::new(2),
+        ..LinkPortInfo::new(0, SERIAL, CLOCK)
+    };
+    self.link = runtime.environment().link_interface(Some(&[cable]));
+    self.port = self.link.and_then(|link| link.attach(0, SERIAL, CLOCK));
+    // ...
+}
+```
+
+`None` means nothing is plugged in, as in the hidden instance a frontend
+runs for run-ahead.
+
+Each port counts ticks of its own clock, and every `run` covers the same
+whole number of them. In each advance the core publishes where the port
+stands and its promise, the tick before which it will send nothing, and asks
+how far it may run. It never emulates past the grant, never asks past its
+promise or the frame's end, and promises ahead so peers can run:
+
+```rust,ignore
+fn run(&mut self, runtime: &mut Runtime<'_>) {
+    let frame_end = self.tick + TICKS_PER_FRAME;
+    let (Some(link), Some(port)) = (self.link, self.port) else {
+        return self.emulate_until(frame_end);
+    };
+    let mut buffer = [0; LinkInterface::MAX_PAYLOAD];
+    // The first advance comes before anything is emulated.
+    while self.tick < frame_end {
+        let promise = self.tick + SEND_LATENCY;
+        let grant = link.advance(port, LinkTicks {
+            local_tick: self.tick,
+            safe_tick: promise,
+            request_tick: promise.min(frame_end),
+        });
+        while let Ok(Some(message)) = link.recv(port, &mut buffer) {
+            // Applied at its landing tick, not now.
+            self.queue(message.landing_tick, message.payload);
+        }
+        if grant.wakes.contains(LinkWake::Topology) {
+            self.peers = link.peers(port);
+        }
+        self.emulate_until(grant.until.unwrap_or(frame_end).min(frame_end));
+    }
+    // The frame-end publish asks for nothing and returns at once.
+    link.advance(port, LinkTicks {
+        local_tick: frame_end,
+        safe_tick: frame_end + SEND_LATENCY,
+        request_tick: frame_end,
+    });
+}
+```
+
+An instruction finished past the grant counts as stopped at it: pass the
+grant as the next `local_tick`, and carry the rest into the next run. A core
+with more attached ports makes each advance with one `advance_multi` over
+all of them; waiting on one bus, it could not answer consoles waiting on
+another.
+
+`send` stamps a message at or after the promise, for `LinkTarget::Peer` or
+`Broadcast`, with at most `LinkInterface::MAX_PAYLOAD` bytes. Nothing a core
+does on a link may depend on host time. Its savestates hold its link
+driver, and `unserialize` neither resets that driver nor attaches the ports
+again.
+
+`attach`, `detach` and `peers` work in `load_game`, `run`, `reset`,
+`unserialize` and `unload_game`; the other calls in `run` alone. Elsewhere,
+and after `deinit`, each answers as for a port that is not attached and
+reports it on stderr. The wrapper cannot answer `serialize` from inside an
+advance, so the frontend saves a session only at frame edges.
+
 ## Frontend State Queries
 
 These are not "services" in the discovery sense, but they are how cores

@@ -24,6 +24,7 @@ mod hw_render;
 mod hw_shared_context;
 mod hw_upscaler;
 mod input;
+mod link;
 mod memory;
 mod microphone;
 mod midi;
@@ -99,6 +100,11 @@ pub use input::{
     KeyboardCharacter, KeyboardEvent, KeyboardKey, KeyboardModifier, KeyboardModifiers, LedIndex,
     LedInterface, LedState, LightgunAxis, LightgunButton, MouseAxis, MouseButton, MouseWheel,
     PointerAxis, PointerIndex, RumbleEffect, RumbleInterface, RumbleStrength, TouchpadIndex,
+};
+pub use link::{
+    LinkGrant, LinkInterface, LinkMessage, LinkPeers, LinkPending, LinkPort, LinkPortFlag,
+    LinkPortFlags, LinkPortInfo, LinkProtocol, LinkRecvError, LinkTarget, LinkTicks, LinkWait,
+    LinkWake, LinkWakes,
 };
 pub use memory::{
     CoreMemory, EmulatedAddress, ExecMemMode, ExecMemRegion, ExecutionPhase, ExtendedGameInfo,
@@ -2360,6 +2366,7 @@ pub mod __private {
             });
             // A session the frontend never stopped ends with the core.
             netplay::end_session();
+            link::end_link_interfaces();
             state.end_content_session();
             state.reset_frontend_state();
             state.core = None;
@@ -3089,6 +3096,11 @@ impl Drop for NameStateHolder {
 /// Whether this thread is running a wrapper callback that holds the state.
 fn thread_holds_wrapper_state() -> bool {
     STATE_HOLDER.get().is_some()
+}
+
+/// The wrapper callback running on this thread, if any.
+fn wrapper_state_holder() -> Option<&'static str> {
+    STATE_HOLDER.get()
 }
 
 /// Marks the state lock as held by one callback on this thread until dropped,
@@ -8867,6 +8879,267 @@ mod tests {
         state.callbacks.environment = Some(vfs_env);
         let mut env = Environment { state: &mut state };
         assert!(env.calendar_time_interface().is_none());
+    }
+
+    #[test]
+    fn link_calls_reach_the_frontend_only_where_libretro_allows_them() {
+        static CALLS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        static PORTS: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+        fn record(call: String) {
+            CALLS.lock().unwrap().push(call);
+        }
+        fn take_calls() -> Vec<String> {
+            std::mem::take(&mut *CALLS.lock().unwrap())
+        }
+        unsafe extern "C" fn attach(
+            port: u32,
+            protocol_id: *const c_char,
+            clock_rate: u64,
+        ) -> *mut raw::retro_link_port_t {
+            let protocol = unsafe { CStr::from_ptr(protocol_id) }.to_str().unwrap();
+            record(format!("attach {port} {protocol} {clock_rate}"));
+            if protocol == "gb-sio" {
+                ptr::without_provenance_mut(0x100 + port as usize)
+            } else {
+                ptr::null_mut()
+            }
+        }
+        unsafe extern "C" fn detach(handle: *mut raw::retro_link_port_t) {
+            record(format!("detach {:#x}", handle.addr()));
+        }
+        unsafe extern "C" fn peers(handle: *mut raw::retro_link_port_t, count: *mut u32) -> i32 {
+            record(format!("peers {:#x}", handle.addr()));
+            unsafe { *count = 2 };
+            1
+        }
+        unsafe extern "C" fn send(
+            handle: *mut raw::retro_link_port_t,
+            tick: u64,
+            to: u32,
+            buf: *const c_void,
+            len: usize,
+        ) -> bool {
+            let payload = unsafe { std::slice::from_raw_parts(buf.cast::<u8>(), len) };
+            record(format!("send {:#x} {tick} {to} {payload:?}", handle.addr()));
+            true
+        }
+        // One message, "hi", landing at tick 40 from index 0.
+        unsafe extern "C" fn recv(
+            _handle: *mut raw::retro_link_port_t,
+            tick: *mut u64,
+            from: *mut u32,
+            buf: *mut c_void,
+            len: *mut usize,
+        ) -> bool {
+            if buf.is_null() {
+                record("discard".to_owned());
+                return true;
+            }
+            let capacity = unsafe { *len };
+            record(format!("recv {capacity}"));
+            if capacity < 2 {
+                unsafe { *len = 2 };
+                return false;
+            }
+            unsafe {
+                ptr::copy_nonoverlapping(b"hi".as_ptr(), buf.cast::<u8>(), 2);
+                (*tick, *from, *len) = (40, 0, 2);
+            }
+            true
+        }
+        unsafe extern "C" fn peek(
+            _handle: *mut raw::retro_link_port_t,
+            tick: *mut u64,
+            from: *mut u32,
+            len: *mut usize,
+        ) -> *const c_void {
+            unsafe { (*tick, *from, *len) = (40, 0, 2) };
+            b"hi".as_ptr().cast()
+        }
+        unsafe extern "C" fn advance(
+            handle: *mut raw::retro_link_port_t,
+            local_tick: u64,
+            safe_tick: u64,
+            request_tick: u64,
+            wake_flags: *mut u32,
+        ) -> u64 {
+            record(format!(
+                "advance {:#x} {local_tick} {safe_tick} {request_tick}",
+                handle.addr()
+            ));
+            unsafe { *wake_flags = raw::RETRO_LINK_WAKE_TOPOLOGY };
+            request_tick.min(safe_tick)
+        }
+        unsafe extern "C" fn advance_multi(waits: *const *mut raw::retro_link_wait, count: u32) {
+            record(format!("advance_multi {count}"));
+            for &wait in unsafe { std::slice::from_raw_parts(waits, count as usize) } {
+                let wait = unsafe { &mut *wait };
+                assert_ne!(wait.wake_flags, raw::RETRO_LINK_WAKE_NONE);
+                (wait.grant, wait.wake_flags) = (wait.request_tick, raw::RETRO_LINK_WAKE_MESSAGE);
+            }
+        }
+        unsafe extern "C" fn link_env(command: u32, data: *mut c_void) -> bool {
+            if command != raw::RETRO_ENVIRONMENT_GET_LINK_INTERFACE {
+                return false;
+            }
+            let interface = unsafe { &mut *data.cast::<raw::retro_link_interface>() };
+            assert_eq!(interface.flags, 0);
+            let ports = (!interface.ports.is_null()).then(|| {
+                (0..)
+                    .map(|index| unsafe { *interface.ports.add(index) })
+                    .take_while(|info| !info.is_null())
+                    .map(|info| {
+                        let info = unsafe { &*info };
+                        let protocol = unsafe { CStr::from_ptr(info.protocol_id) };
+                        format!("{} {protocol:?} {}", info.port, info.max_ports)
+                    })
+                    .collect()
+            });
+            *PORTS.lock().unwrap() = ports;
+            *interface = raw::retro_link_interface {
+                interface_version: 1,
+                attach: Some(attach),
+                detach: Some(detach),
+                peers: Some(peers),
+                send_msg: Some(send),
+                recv_msg: Some(recv),
+                advance: Some(advance),
+                advance_multi: Some(advance_multi),
+                peek: Some(peek),
+                ..*interface
+            };
+            true
+        }
+
+        // Ports from before a deinit would dangle.
+        let _serial = serial_test_guard();
+        let rate = std::num::NonZeroU64::new(8_192).unwrap();
+        let mut state = CoreState::default();
+        state.callbacks.environment = Some(link_env);
+        let mut env = Environment { state: &mut state };
+        let cable = LinkPortInfo {
+            max_ports: std::num::NonZeroU8::new(2),
+            ..LinkPortInfo::new(0, LinkProtocol::GB_SIO, rate)
+        };
+        let link = env.link_interface(Some(&[cable])).expect("a link");
+        assert_eq!(link.version(), 1);
+        assert_eq!(
+            PORTS.lock().unwrap().take(),
+            Some(vec![r#"0 "gb-sio" 2"#.to_owned()])
+        );
+        env.link_interface(None).expect("a link");
+        assert_eq!(PORTS.lock().unwrap().take(), None);
+
+        // Outside an entry point nothing reaches the frontend.
+        assert_eq!(link.attach(0, LinkProtocol::GB_SIO, rate), None);
+        assert_eq!(take_calls(), Vec::<String>::new());
+
+        let detached = LinkGrant {
+            until: None,
+            wakes: LinkWake::Detached.into(),
+        };
+        let port = {
+            let _load = StateHolderMark::enter("retro_load_game");
+            let port = link.attach(0, LinkProtocol::GB_SIO, rate).expect("a port");
+            assert_eq!(link.attach(1, LinkProtocol::GBC_IR, rate), None);
+            assert_eq!(link.peers(port), Some(LinkPeers { index: 1, count: 2 }));
+            // Advancing waits for `run`.
+            assert_eq!(link.advance(port, LinkTicks::default()), detached);
+            port
+        };
+        assert_eq!(
+            take_calls(),
+            [
+                "attach 0 gb-sio 8192",
+                "attach 1 gbc-ir 8192",
+                "peers 0x100"
+            ]
+        );
+
+        {
+            let _run = StateHolderMark::enter("retro_run");
+            let ticks = LinkTicks {
+                local_tick: 10,
+                safe_tick: 30,
+                request_tick: 50,
+            };
+            assert_eq!(
+                link.advance(port, ticks),
+                LinkGrant {
+                    until: Some(30),
+                    wakes: LinkWake::Topology.into(),
+                }
+            );
+            assert!(link.send(port, 30, LinkTarget::Broadcast, b"ping"));
+            assert_eq!(
+                link.peek(port),
+                Some(LinkPending {
+                    landing_tick: 40,
+                    from: 0,
+                    len: 2,
+                })
+            );
+            assert_eq!(
+                link.recv(port, &mut [0; 1]),
+                Err(LinkRecvError::BufferTooSmall { needed: 2 })
+            );
+            let mut buf = [0; LinkInterface::MAX_PAYLOAD];
+            assert_eq!(
+                link.recv(port, &mut buf),
+                Ok(Some(LinkMessage {
+                    landing_tick: 40,
+                    from: 0,
+                    payload: b"hi",
+                }))
+            );
+            assert!(link.discard(port));
+            // More entries than the stack holds.
+            let mut waits: Vec<_> = (0..10)
+                .map(|request_tick| {
+                    LinkWait::new(
+                        port,
+                        LinkTicks {
+                            request_tick,
+                            ..LinkTicks::default()
+                        },
+                    )
+                })
+                .collect();
+            link.advance_multi(&mut waits);
+            for (request_tick, wait) in (0..).zip(&waits) {
+                assert_eq!(wait.grant().until, Some(request_tick));
+                assert_eq!(wait.grant().wakes, LinkWake::Message);
+            }
+            link.detach(port);
+        }
+        assert_eq!(
+            take_calls(),
+            [
+                "advance 0x100 10 30 50",
+                "send 0x100 30 255 [112, 105, 110, 103]",
+                "recv 1",
+                "recv 4096",
+                "discard",
+                "advance_multi 10",
+                "detach 0x100",
+            ]
+        );
+
+        // After deinit the old interface calls nothing, and a new one gets
+        // the old port as null, a port that is not attached.
+        link::end_link_interfaces();
+        {
+            let _run = StateHolderMark::enter("retro_run");
+            assert_eq!(link.advance(port, LinkTicks::default()), detached);
+            let mut env = Environment { state: &mut state };
+            env.link_interface(None).expect("a link").detach(port);
+        }
+        assert_eq!(take_calls(), ["detach 0x0"]);
+
+        state.callbacks.environment = Some(vfs_env);
+        let mut env = Environment { state: &mut state };
+        assert!(env.link_interface(None).is_none());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 #![allow(non_camel_case_types)]
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 
 pub const RETRO_API_VERSION: u32 = 1;
 pub const RETRO_ENVIRONMENT_EXPERIMENTAL: u32 = 0x10000;
@@ -200,6 +200,7 @@ pub const RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME: u32 = 105 | RETRO_ENVIRONMEN
 pub const RETRO_ENVIRONMENT_GET_EXECUTION_PHASE: u32 = 106 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_CALENDAR_TIME_INTERFACE: u32 = 107 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_VIDEO_SCREEN_BUFFER: u32 = 108 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_LINK_INTERFACE: u32 = 109 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 
 pub const RETRO_AV_ENABLE_VIDEO: u32 = 1 << 0;
 pub const RETRO_AV_ENABLE_AUDIO: u32 = 1 << 1;
@@ -365,6 +366,36 @@ pub const RETRO_HW_UPSCALER_RESET: u32 = 1 << 3;
 pub const RETRO_HW_UPSCALER_MV_OUTPUT_RES: u32 = 1 << 4;
 pub const RETRO_HW_SHARED_CONTEXT_INTERFACE_VERSION: u32 = 1;
 pub const RETRO_CALENDAR_TIME_INTERFACE_VERSION: u32 = 1;
+pub const RETRO_LINK_INTERFACE_VERSION: u32 = 1;
+pub const RETRO_LINK_MAX_PAYLOAD: usize = 4096;
+pub const RETRO_LINK_UNBOUNDED: u64 = u64::MAX;
+pub const RETRO_LINK_BROADCAST: u32 = 0xFF;
+// The typed API always asks for reports.
+#[allow(dead_code)]
+pub const RETRO_LINK_WAKE_NONE: u32 = 0;
+pub const RETRO_LINK_WAKE_MESSAGE: u32 = 1 << 0;
+pub const RETRO_LINK_WAKE_TOPOLOGY: u32 = 1 << 1;
+pub const RETRO_LINK_WAKE_DETACHED: u32 = 1 << 2;
+pub const RETRO_LINK_PORT_SHARED_MEDIUM: u32 = 1 << 0;
+// Not offered: the wrapper holds its state through `retro_run`, so it cannot
+// answer the `retro_serialize` a frontend makes inside an advance.
+#[allow(dead_code)]
+pub const RETRO_LINK_SAVE_IN_ADVANCE: u32 = 1 << 0;
+pub const RETRO_LINK_PROTOCOL_ETHERNET: &CStr = c"ethernet";
+pub const RETRO_LINK_PROTOCOL_GB_SIO: &CStr = c"gb-sio";
+pub const RETRO_LINK_PROTOCOL_GBA_JOY: &CStr = c"gba-joy";
+pub const RETRO_LINK_PROTOCOL_GBA_SIO: &CStr = c"gba-sio";
+pub const RETRO_LINK_PROTOCOL_GBC_IR: &CStr = c"gbc-ir";
+pub const RETRO_LINK_PROTOCOL_GG_EXT: &CStr = c"gg-ext";
+pub const RETRO_LINK_PROTOCOL_JAG_UART: &CStr = c"jag-uart";
+pub const RETRO_LINK_PROTOCOL_LYNX_COMLYNX: &CStr = c"lynx-comlynx";
+pub const RETRO_LINK_PROTOCOL_NGP_SIO: &CStr = c"ngp-sio";
+pub const RETRO_LINK_PROTOCOL_PS2_ILINK_1394: &CStr = c"ps2-ilink-1394";
+pub const RETRO_LINK_PROTOCOL_PSX_SIO: &CStr = c"psx-sio";
+pub const RETRO_LINK_PROTOCOL_SATURN_SCI: &CStr = c"saturn-sci";
+pub const RETRO_LINK_PROTOCOL_VB_COMM: &CStr = c"vb-comm";
+pub const RETRO_LINK_PROTOCOL_VMU_SIO: &CStr = c"vmu-sio";
+pub const RETRO_LINK_PROTOCOL_WS_SIO: &CStr = c"ws-sio";
 pub const RETRO_AUDIO_SPEAKER_FRONT_LEFT: u32 = 0x001;
 pub const RETRO_AUDIO_SPEAKER_FRONT_RIGHT: u32 = 0x002;
 pub const RETRO_AUDIO_SPEAKER_FRONT_CENTER: u32 = 0x004;
@@ -2027,6 +2058,147 @@ pub struct retro_calendar_time_interface {
 }
 
 #[repr(C)]
+#[derive(Debug)]
+pub struct retro_link_port {
+    _private: [u8; 0],
+}
+
+pub type retro_link_port_t = retro_link_port;
+
+pub type retro_link_attach_t = Option<
+    unsafe extern "C" fn(
+        port: u32,
+        protocol_id: *const c_char,
+        clock_rate: u64,
+    ) -> *mut retro_link_port_t,
+>;
+pub type retro_link_detach_t = Option<unsafe extern "C" fn(handle: *mut retro_link_port_t)>;
+pub type retro_link_peers_t =
+    Option<unsafe extern "C" fn(handle: *mut retro_link_port_t, count: *mut u32) -> i32>;
+pub type retro_link_send_t = Option<
+    unsafe extern "C" fn(
+        handle: *mut retro_link_port_t,
+        tick: u64,
+        to: u32,
+        buf: *const c_void,
+        len: usize,
+    ) -> bool,
+>;
+pub type retro_link_recv_t = Option<
+    unsafe extern "C" fn(
+        handle: *mut retro_link_port_t,
+        tick: *mut u64,
+        from: *mut u32,
+        buf: *mut c_void,
+        len: *mut usize,
+    ) -> bool,
+>;
+pub type retro_link_advance_t = Option<
+    unsafe extern "C" fn(
+        handle: *mut retro_link_port_t,
+        local_tick: u64,
+        safe_tick: u64,
+        request_tick: u64,
+        wake_flags: *mut u32,
+    ) -> u64,
+>;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct retro_link_port_info {
+    pub port: u32,
+    pub protocol_id: *const c_char,
+    pub desc: *const c_char,
+    pub clock_rate: u64,
+    pub max_ports: u32,
+    pub flags: u32,
+    pub idle_ticks: u64,
+}
+
+impl Default for retro_link_port_info {
+    fn default() -> Self {
+        Self {
+            port: 0,
+            protocol_id: std::ptr::null(),
+            desc: std::ptr::null(),
+            clock_rate: 0,
+            max_ports: 0,
+            flags: 0,
+            idle_ticks: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct retro_link_wait {
+    pub handle: *mut retro_link_port_t,
+    pub local_tick: u64,
+    pub safe_tick: u64,
+    pub request_tick: u64,
+    pub grant: u64,
+    pub wake_flags: u32,
+}
+
+impl Default for retro_link_wait {
+    fn default() -> Self {
+        Self {
+            handle: std::ptr::null_mut(),
+            local_tick: 0,
+            safe_tick: 0,
+            request_tick: 0,
+            grant: 0,
+            wake_flags: 0,
+        }
+    }
+}
+
+pub type retro_link_advance_multi_t =
+    Option<unsafe extern "C" fn(waits: *const *mut retro_link_wait, count: u32)>;
+pub type retro_link_peek_t = Option<
+    unsafe extern "C" fn(
+        handle: *mut retro_link_port_t,
+        tick: *mut u64,
+        from: *mut u32,
+        len: *mut usize,
+    ) -> *const c_void,
+>;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct retro_link_interface {
+    pub interface_version: u32,
+    pub ports: *const *const retro_link_port_info,
+    pub flags: u32,
+    pub attach: retro_link_attach_t,
+    pub detach: retro_link_detach_t,
+    pub peers: retro_link_peers_t,
+    pub send_msg: retro_link_send_t,
+    pub recv_msg: retro_link_recv_t,
+    pub advance: retro_link_advance_t,
+    pub advance_multi: retro_link_advance_multi_t,
+    pub peek: retro_link_peek_t,
+}
+
+impl Default for retro_link_interface {
+    fn default() -> Self {
+        Self {
+            interface_version: 0,
+            ports: std::ptr::null(),
+            flags: 0,
+            attach: None,
+            detach: None,
+            peers: None,
+            send_msg: None,
+            recv_msg: None,
+            advance: None,
+            advance_multi: None,
+            peek: None,
+        }
+    }
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct retro_system_av_info {
     pub geometry: retro_game_geometry,
@@ -2998,6 +3170,39 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_calendar_time_interface, get_current_time) == 8);
     assert!(std::mem::offset_of!(retro_calendar_time_interface, get_zone) == 12);
 
+    assert!(std::mem::size_of::<retro_link_port_info>() == by_u64_align(36, 40));
+    assert!(std::mem::align_of::<retro_link_port_info>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_link_port_info, port) == 0);
+    assert!(std::mem::offset_of!(retro_link_port_info, protocol_id) == 4);
+    assert!(std::mem::offset_of!(retro_link_port_info, desc) == 8);
+    assert!(std::mem::offset_of!(retro_link_port_info, clock_rate) == by_u64_align(12, 16));
+    assert!(std::mem::offset_of!(retro_link_port_info, max_ports) == by_u64_align(20, 24));
+    assert!(std::mem::offset_of!(retro_link_port_info, flags) == by_u64_align(24, 28));
+    assert!(std::mem::offset_of!(retro_link_port_info, idle_ticks) == by_u64_align(28, 32));
+
+    assert!(std::mem::size_of::<retro_link_wait>() == by_u64_align(40, 48));
+    assert!(std::mem::align_of::<retro_link_wait>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_link_wait, handle) == 0);
+    assert!(std::mem::offset_of!(retro_link_wait, local_tick) == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_link_wait, safe_tick) == by_u64_align(12, 16));
+    assert!(std::mem::offset_of!(retro_link_wait, request_tick) == by_u64_align(20, 24));
+    assert!(std::mem::offset_of!(retro_link_wait, grant) == by_u64_align(28, 32));
+    assert!(std::mem::offset_of!(retro_link_wait, wake_flags) == by_u64_align(36, 40));
+
+    assert!(std::mem::size_of::<retro_link_interface>() == 44);
+    assert!(std::mem::align_of::<retro_link_interface>() == 4);
+    assert!(std::mem::offset_of!(retro_link_interface, interface_version) == 0);
+    assert!(std::mem::offset_of!(retro_link_interface, ports) == 4);
+    assert!(std::mem::offset_of!(retro_link_interface, flags) == 8);
+    assert!(std::mem::offset_of!(retro_link_interface, attach) == 12);
+    assert!(std::mem::offset_of!(retro_link_interface, detach) == 16);
+    assert!(std::mem::offset_of!(retro_link_interface, peers) == 20);
+    assert!(std::mem::offset_of!(retro_link_interface, send_msg) == 24);
+    assert!(std::mem::offset_of!(retro_link_interface, recv_msg) == 28);
+    assert!(std::mem::offset_of!(retro_link_interface, advance) == 32);
+    assert!(std::mem::offset_of!(retro_link_interface, advance_multi) == 36);
+    assert!(std::mem::offset_of!(retro_link_interface, peek) == 40);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -3851,6 +4056,39 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_calendar_time_interface, get_current_time) == 8);
     assert!(std::mem::offset_of!(retro_calendar_time_interface, get_zone) == 12);
 
+    assert!(std::mem::size_of::<retro_link_port_info>() == by_u64_align(36, 40));
+    assert!(std::mem::align_of::<retro_link_port_info>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_link_port_info, port) == 0);
+    assert!(std::mem::offset_of!(retro_link_port_info, protocol_id) == 4);
+    assert!(std::mem::offset_of!(retro_link_port_info, desc) == 8);
+    assert!(std::mem::offset_of!(retro_link_port_info, clock_rate) == by_u64_align(12, 16));
+    assert!(std::mem::offset_of!(retro_link_port_info, max_ports) == by_u64_align(20, 24));
+    assert!(std::mem::offset_of!(retro_link_port_info, flags) == by_u64_align(24, 28));
+    assert!(std::mem::offset_of!(retro_link_port_info, idle_ticks) == by_u64_align(28, 32));
+
+    assert!(std::mem::size_of::<retro_link_wait>() == by_u64_align(40, 48));
+    assert!(std::mem::align_of::<retro_link_wait>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_link_wait, handle) == 0);
+    assert!(std::mem::offset_of!(retro_link_wait, local_tick) == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_link_wait, safe_tick) == by_u64_align(12, 16));
+    assert!(std::mem::offset_of!(retro_link_wait, request_tick) == by_u64_align(20, 24));
+    assert!(std::mem::offset_of!(retro_link_wait, grant) == by_u64_align(28, 32));
+    assert!(std::mem::offset_of!(retro_link_wait, wake_flags) == by_u64_align(36, 40));
+
+    assert!(std::mem::size_of::<retro_link_interface>() == 44);
+    assert!(std::mem::align_of::<retro_link_interface>() == 4);
+    assert!(std::mem::offset_of!(retro_link_interface, interface_version) == 0);
+    assert!(std::mem::offset_of!(retro_link_interface, ports) == 4);
+    assert!(std::mem::offset_of!(retro_link_interface, flags) == 8);
+    assert!(std::mem::offset_of!(retro_link_interface, attach) == 12);
+    assert!(std::mem::offset_of!(retro_link_interface, detach) == 16);
+    assert!(std::mem::offset_of!(retro_link_interface, peers) == 20);
+    assert!(std::mem::offset_of!(retro_link_interface, send_msg) == 24);
+    assert!(std::mem::offset_of!(retro_link_interface, recv_msg) == 28);
+    assert!(std::mem::offset_of!(retro_link_interface, advance) == 32);
+    assert!(std::mem::offset_of!(retro_link_interface, advance_multi) == 36);
+    assert!(std::mem::offset_of!(retro_link_interface, peek) == 40);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -4589,6 +4827,39 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_calendar_time_interface, get_start_time) == 8);
     assert!(std::mem::offset_of!(retro_calendar_time_interface, get_current_time) == 16);
     assert!(std::mem::offset_of!(retro_calendar_time_interface, get_zone) == 24);
+
+    assert!(std::mem::size_of::<retro_link_port_info>() == 48);
+    assert!(std::mem::align_of::<retro_link_port_info>() == 8);
+    assert!(std::mem::offset_of!(retro_link_port_info, port) == 0);
+    assert!(std::mem::offset_of!(retro_link_port_info, protocol_id) == 8);
+    assert!(std::mem::offset_of!(retro_link_port_info, desc) == 16);
+    assert!(std::mem::offset_of!(retro_link_port_info, clock_rate) == 24);
+    assert!(std::mem::offset_of!(retro_link_port_info, max_ports) == 32);
+    assert!(std::mem::offset_of!(retro_link_port_info, flags) == 36);
+    assert!(std::mem::offset_of!(retro_link_port_info, idle_ticks) == 40);
+
+    assert!(std::mem::size_of::<retro_link_wait>() == 48);
+    assert!(std::mem::align_of::<retro_link_wait>() == 8);
+    assert!(std::mem::offset_of!(retro_link_wait, handle) == 0);
+    assert!(std::mem::offset_of!(retro_link_wait, local_tick) == 8);
+    assert!(std::mem::offset_of!(retro_link_wait, safe_tick) == 16);
+    assert!(std::mem::offset_of!(retro_link_wait, request_tick) == 24);
+    assert!(std::mem::offset_of!(retro_link_wait, grant) == 32);
+    assert!(std::mem::offset_of!(retro_link_wait, wake_flags) == 40);
+
+    assert!(std::mem::size_of::<retro_link_interface>() == 88);
+    assert!(std::mem::align_of::<retro_link_interface>() == 8);
+    assert!(std::mem::offset_of!(retro_link_interface, interface_version) == 0);
+    assert!(std::mem::offset_of!(retro_link_interface, ports) == 8);
+    assert!(std::mem::offset_of!(retro_link_interface, flags) == 16);
+    assert!(std::mem::offset_of!(retro_link_interface, attach) == 24);
+    assert!(std::mem::offset_of!(retro_link_interface, detach) == 32);
+    assert!(std::mem::offset_of!(retro_link_interface, peers) == 40);
+    assert!(std::mem::offset_of!(retro_link_interface, send_msg) == 48);
+    assert!(std::mem::offset_of!(retro_link_interface, recv_msg) == 56);
+    assert!(std::mem::offset_of!(retro_link_interface, advance) == 64);
+    assert!(std::mem::offset_of!(retro_link_interface, advance_multi) == 72);
+    assert!(std::mem::offset_of!(retro_link_interface, peek) == 80);
 
     assert!(std::mem::size_of::<retro_variable>() == 16);
     assert!(std::mem::align_of::<retro_variable>() == 8);
