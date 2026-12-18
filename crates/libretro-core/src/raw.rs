@@ -184,10 +184,13 @@ pub const RETRO_ENVIRONMENT_GET_MEMORY_STATUS: u32 = 86 | RETRO_ENVIRONMENT_EXPE
 pub const RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS_2: u32 = 87;
 pub const RETRO_ENVIRONMENT_GET_VFS_AUTHORIZED_LOCATIONS: u32 = 93 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_MULTI: u32 = 94 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_SET_VIDEO_VIEWS: u32 = 95 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_VIDEO_VIEWS_STATUS: u32 = 96 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_HDR_METADATA: u32 = 101 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_DISPLAY_METADATA: u32 = 102 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME: u32 = 105 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_EXECUTION_PHASE: u32 = 106 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_VIDEO_SCREEN_BUFFER: u32 = 108 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 
 pub const RETRO_AV_ENABLE_VIDEO: u32 = 1 << 0;
 pub const RETRO_AV_ENABLE_AUDIO: u32 = 1 << 1;
@@ -274,6 +277,52 @@ pub const RETRO_EXEC_MEM_MODE_WX_TOGGLE: u32 = 3;
 pub const RETRO_EXEC_MEM_MODE_DUAL_MAP: u32 = 4;
 pub const RETRO_HDR_SOURCE_FORMAT_HDR10_2101010: u32 = 1 << 0;
 pub const RETRO_HDR_SOURCE_FORMAT_SCRGB_RGBA16F: u32 = 1 << 1;
+pub const RETRO_VIDEO_VIEWS_STATUS_PRESENTS: u32 = 1 << 0;
+pub const RETRO_VIDEO_VIEWS_STATUS_STEREO: u32 = 1 << 1;
+pub const RETRO_VIDEO_VIEWS_STATUS_HMD: u32 = 1 << 2;
+pub const RETRO_VIDEO_VIEWS_STATUS_SCREENS: u32 = 1 << 3;
+pub const RETRO_VIDEO_VIEWS_STATUS_IMAGES: u32 = 1 << 4;
+pub const RETRO_VIDEO_VIEWS_STATUS_BLEND_ALPHA: u32 = 1 << 5;
+pub const RETRO_VIDEO_VIEWS_STATUS_BLEND_ADD: u32 = 1 << 6;
+pub const RETRO_VIDEO_VIEWS_STATUS_BLEND_MULTIPLY: u32 = 1 << 7;
+pub const RETRO_VIDEO_VIEWS_STATUS_BLEND_NONE: u32 = 1 << 8;
+pub const RETRO_VIDEO_VIEW_EYE_NONE: u32 = 0;
+pub const RETRO_VIDEO_VIEW_EYE_LEFT: u32 = 1;
+pub const RETRO_VIDEO_VIEW_EYE_RIGHT: u32 = 2;
+pub const RETRO_VIDEO_VIEWS_MAX: usize = 8;
+pub const RETRO_VIDEO_SCREENS_MAX: usize = 8;
+pub const RETRO_VIDEO_VIEWS_FLAG_TRACKED: u32 = 1 << 0;
+pub const RETRO_VIDEO_VIEWS_FLAG_SCREENS: u32 = 1 << 1;
+pub const RETRO_VIDEO_SCREEN_SHOW_SHOWN: u32 = 0;
+pub const RETRO_VIDEO_SCREEN_SHOW_HIDDEN: u32 = 1;
+pub const RETRO_VIDEO_SCREEN_SHOW_OVER: u32 = 2;
+pub const RETRO_VIDEO_SCREEN_SHOW_LAYER: u32 = 3;
+pub const RETRO_VIDEO_SCREEN_STATE_ACTIVE: u32 = 0;
+pub const RETRO_VIDEO_SCREEN_STATE_BLANK: u32 = 1;
+pub const RETRO_VIDEO_SCREEN_STATE_ABSENT: u32 = 2;
+pub const RETRO_VIDEO_SCREEN_ANCHOR_DEFAULT: u32 = 0;
+pub const RETRO_VIDEO_SCREEN_ANCHOR_TOP_LEFT: u32 = 1;
+pub const RETRO_VIDEO_SCREEN_ANCHOR_TOP: u32 = 2;
+pub const RETRO_VIDEO_SCREEN_ANCHOR_TOP_RIGHT: u32 = 3;
+pub const RETRO_VIDEO_SCREEN_ANCHOR_LEFT: u32 = 4;
+pub const RETRO_VIDEO_SCREEN_ANCHOR_RIGHT: u32 = 5;
+pub const RETRO_VIDEO_SCREEN_ANCHOR_BOTTOM_LEFT: u32 = 6;
+pub const RETRO_VIDEO_SCREEN_ANCHOR_BOTTOM: u32 = 7;
+pub const RETRO_VIDEO_SCREEN_ANCHOR_BOTTOM_RIGHT: u32 = 8;
+pub const RETRO_VIDEO_SCREEN_FLAG_NO_INPUT: u32 = 1 << 0;
+pub const RETRO_VIDEO_SCREEN_FLAG_EMPHASIS: u32 = 1 << 1;
+pub const RETRO_VIDEO_SCREEN_FLAG_PRIVATE: u32 = 1 << 2;
+pub const RETRO_VIDEO_SCREEN_FLAG_SHARP: u32 = 1 << 3;
+pub const RETRO_VIDEO_SCREEN_FLAG_INTEGER: u32 = 1 << 4;
+pub const RETRO_VIDEO_SCREEN_FLAG_GROUP_VERTICAL: u32 = 1 << 5;
+pub const RETRO_VIDEO_SCREEN_FLAG_UPRIGHT: u32 = 1 << 6;
+pub const RETRO_VIDEO_SCREEN_FLAG_LAYER_OFF: u32 = 1 << 7;
+pub const RETRO_VIDEO_SCREEN_FLAG_NO_SHADER: u32 = 1 << 8;
+pub const RETRO_VIDEO_SCREEN_BLEND_ALPHA: u32 = 0;
+pub const RETRO_VIDEO_SCREEN_BLEND_ADD: u32 = 1;
+pub const RETRO_VIDEO_SCREEN_BLEND_MULTIPLY: u32 = 2;
+pub const RETRO_VIDEO_SCREEN_BLEND_NONE: u32 = 3;
+pub const RETRO_VIDEO_SCREEN_FORMAT_ARGB8888: u32 = 0x100;
 pub const RETRO_AUDIO_SPEAKER_FRONT_LEFT: u32 = 0x001;
 pub const RETRO_AUDIO_SPEAKER_FRONT_RIGHT: u32 = 0x002;
 pub const RETRO_AUDIO_SPEAKER_FRONT_CENTER: u32 = 0x004;
@@ -735,6 +784,16 @@ pub enum retro_savestate_context {
 #[repr(i32)]
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum retro_vr_reference_space {
+    #[default]
+    Local = 0,
+    Stage = 1,
+    Dummy = i32::MAX,
+}
+
+#[repr(i32)]
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum retro_execution_phase {
     #[default]
     Retained = 0,
@@ -800,6 +859,8 @@ const _: () = {
     assert!(std::mem::align_of::<retro_savestate_context>() == 4);
     assert!(std::mem::size_of::<retro_execution_phase>() == 4);
     assert!(std::mem::align_of::<retro_execution_phase>() == 4);
+    assert!(std::mem::size_of::<retro_vr_reference_space>() == 4);
+    assert!(std::mem::align_of::<retro_vr_reference_space>() == 4);
     assert!(std::mem::size_of::<retro_rumble_effect>() == 4);
     assert!(std::mem::align_of::<retro_rumble_effect>() == 4);
 };
@@ -1484,6 +1545,148 @@ pub struct retro_display_metadata {
     pub geo: retro_display_geometry,
     pub hdr: retro_hdr_metadata,
     pub caps: retro_display_color_caps,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct retro_video_view {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub screen: u32,
+    pub eye: u32,
+    pub aspect_ratio: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct retro_video_screen_image {
+    pub data: *const c_void,
+    pub width: u32,
+    pub height: u32,
+    pub pitch: usize,
+    pub format: u32,
+    pub aspect_ratio: f32,
+    pub serial: u32,
+}
+
+impl Default for retro_video_screen_image {
+    fn default() -> Self {
+        Self {
+            data: std::ptr::null(),
+            width: 0,
+            height: 0,
+            pitch: 0,
+            format: 0,
+            aspect_ratio: 0.0,
+            serial: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct retro_video_screen {
+    pub name: *const c_char,
+    pub flags: u32,
+    pub state: u32,
+    pub show: u32,
+    pub base: u32,
+    pub size: f32,
+    pub anchor: u32,
+    pub opacity: f32,
+    pub order: u32,
+    pub owners: u32,
+    pub swap_with: u32,
+    pub group: u32,
+    pub image: *const retro_video_screen_image,
+    pub blend: u32,
+    pub z: u32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Default for retro_video_screen {
+    fn default() -> Self {
+        Self {
+            name: std::ptr::null(),
+            flags: 0,
+            state: 0,
+            show: 0,
+            base: 0,
+            size: 0.0,
+            anchor: 0,
+            opacity: 0.0,
+            order: 0,
+            owners: 0,
+            swap_with: 0,
+            group: 0,
+            image: std::ptr::null(),
+            blend: 0,
+            z: 0,
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct retro_video_views {
+    pub views: *const retro_video_view,
+    pub num_views: u32,
+    pub flags: u32,
+    pub reference_space: retro_vr_reference_space,
+    pub recommended_view_width: u32,
+    pub recommended_view_height: u32,
+    pub num_screens: u32,
+    pub screens: *const retro_video_screen,
+    pub screens_left_out: *mut u32,
+}
+
+impl Default for retro_video_views {
+    fn default() -> Self {
+        Self {
+            views: std::ptr::null(),
+            num_views: 0,
+            flags: 0,
+            reference_space: retro_vr_reference_space::Local,
+            recommended_view_width: 0,
+            recommended_view_height: 0,
+            num_screens: 0,
+            screens: std::ptr::null(),
+            screens_left_out: std::ptr::null_mut(),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct retro_video_screen_buffer {
+    pub screen: u32,
+    pub width: u32,
+    pub height: u32,
+    pub format: u32,
+    pub data: *mut c_void,
+    pub pitch: usize,
+}
+
+impl Default for retro_video_screen_buffer {
+    fn default() -> Self {
+        Self {
+            screen: 0,
+            width: 0,
+            height: 0,
+            format: 0,
+            data: std::ptr::null_mut(),
+            pitch: 0,
+        }
+    }
 }
 
 #[repr(C)]
@@ -2233,6 +2436,69 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_display_metadata, hdr) == 32);
     assert!(std::mem::offset_of!(retro_display_metadata, caps) == 120);
 
+    assert!(std::mem::size_of::<retro_video_view>() == 28);
+    assert!(std::mem::align_of::<retro_video_view>() == 4);
+    assert!(std::mem::offset_of!(retro_video_view, x) == 0);
+    assert!(std::mem::offset_of!(retro_video_view, y) == 4);
+    assert!(std::mem::offset_of!(retro_video_view, width) == 8);
+    assert!(std::mem::offset_of!(retro_video_view, height) == 12);
+    assert!(std::mem::offset_of!(retro_video_view, screen) == 16);
+    assert!(std::mem::offset_of!(retro_video_view, eye) == 20);
+    assert!(std::mem::offset_of!(retro_video_view, aspect_ratio) == 24);
+
+    assert!(std::mem::size_of::<retro_video_screen_image>() == 28);
+    assert!(std::mem::align_of::<retro_video_screen_image>() == 4);
+    assert!(std::mem::offset_of!(retro_video_screen_image, data) == 0);
+    assert!(std::mem::offset_of!(retro_video_screen_image, width) == 4);
+    assert!(std::mem::offset_of!(retro_video_screen_image, height) == 8);
+    assert!(std::mem::offset_of!(retro_video_screen_image, pitch) == 12);
+    assert!(std::mem::offset_of!(retro_video_screen_image, format) == 16);
+    assert!(std::mem::offset_of!(retro_video_screen_image, aspect_ratio) == 20);
+    assert!(std::mem::offset_of!(retro_video_screen_image, serial) == 24);
+
+    assert!(std::mem::size_of::<retro_video_screen>() == 76);
+    assert!(std::mem::align_of::<retro_video_screen>() == 4);
+    assert!(std::mem::offset_of!(retro_video_screen, name) == 0);
+    assert!(std::mem::offset_of!(retro_video_screen, flags) == 4);
+    assert!(std::mem::offset_of!(retro_video_screen, state) == 8);
+    assert!(std::mem::offset_of!(retro_video_screen, show) == 12);
+    assert!(std::mem::offset_of!(retro_video_screen, base) == 16);
+    assert!(std::mem::offset_of!(retro_video_screen, size) == 20);
+    assert!(std::mem::offset_of!(retro_video_screen, anchor) == 24);
+    assert!(std::mem::offset_of!(retro_video_screen, opacity) == 28);
+    assert!(std::mem::offset_of!(retro_video_screen, order) == 32);
+    assert!(std::mem::offset_of!(retro_video_screen, owners) == 36);
+    assert!(std::mem::offset_of!(retro_video_screen, swap_with) == 40);
+    assert!(std::mem::offset_of!(retro_video_screen, group) == 44);
+    assert!(std::mem::offset_of!(retro_video_screen, image) == 48);
+    assert!(std::mem::offset_of!(retro_video_screen, blend) == 52);
+    assert!(std::mem::offset_of!(retro_video_screen, z) == 56);
+    assert!(std::mem::offset_of!(retro_video_screen, x) == 60);
+    assert!(std::mem::offset_of!(retro_video_screen, y) == 64);
+    assert!(std::mem::offset_of!(retro_video_screen, width) == 68);
+    assert!(std::mem::offset_of!(retro_video_screen, height) == 72);
+
+    assert!(std::mem::size_of::<retro_video_views>() == 36);
+    assert!(std::mem::align_of::<retro_video_views>() == 4);
+    assert!(std::mem::offset_of!(retro_video_views, views) == 0);
+    assert!(std::mem::offset_of!(retro_video_views, num_views) == 4);
+    assert!(std::mem::offset_of!(retro_video_views, flags) == 8);
+    assert!(std::mem::offset_of!(retro_video_views, reference_space) == 12);
+    assert!(std::mem::offset_of!(retro_video_views, recommended_view_width) == 16);
+    assert!(std::mem::offset_of!(retro_video_views, recommended_view_height) == 20);
+    assert!(std::mem::offset_of!(retro_video_views, num_screens) == 24);
+    assert!(std::mem::offset_of!(retro_video_views, screens) == 28);
+    assert!(std::mem::offset_of!(retro_video_views, screens_left_out) == 32);
+
+    assert!(std::mem::size_of::<retro_video_screen_buffer>() == 24);
+    assert!(std::mem::align_of::<retro_video_screen_buffer>() == 4);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, screen) == 0);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, width) == 4);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, height) == 8);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, format) == 12);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, data) == 16);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, pitch) == 20);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -2861,6 +3127,69 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_display_metadata, hdr) == 32);
     assert!(std::mem::offset_of!(retro_display_metadata, caps) == 120);
 
+    assert!(std::mem::size_of::<retro_video_view>() == 28);
+    assert!(std::mem::align_of::<retro_video_view>() == 4);
+    assert!(std::mem::offset_of!(retro_video_view, x) == 0);
+    assert!(std::mem::offset_of!(retro_video_view, y) == 4);
+    assert!(std::mem::offset_of!(retro_video_view, width) == 8);
+    assert!(std::mem::offset_of!(retro_video_view, height) == 12);
+    assert!(std::mem::offset_of!(retro_video_view, screen) == 16);
+    assert!(std::mem::offset_of!(retro_video_view, eye) == 20);
+    assert!(std::mem::offset_of!(retro_video_view, aspect_ratio) == 24);
+
+    assert!(std::mem::size_of::<retro_video_screen_image>() == 28);
+    assert!(std::mem::align_of::<retro_video_screen_image>() == 4);
+    assert!(std::mem::offset_of!(retro_video_screen_image, data) == 0);
+    assert!(std::mem::offset_of!(retro_video_screen_image, width) == 4);
+    assert!(std::mem::offset_of!(retro_video_screen_image, height) == 8);
+    assert!(std::mem::offset_of!(retro_video_screen_image, pitch) == 12);
+    assert!(std::mem::offset_of!(retro_video_screen_image, format) == 16);
+    assert!(std::mem::offset_of!(retro_video_screen_image, aspect_ratio) == 20);
+    assert!(std::mem::offset_of!(retro_video_screen_image, serial) == 24);
+
+    assert!(std::mem::size_of::<retro_video_screen>() == 76);
+    assert!(std::mem::align_of::<retro_video_screen>() == 4);
+    assert!(std::mem::offset_of!(retro_video_screen, name) == 0);
+    assert!(std::mem::offset_of!(retro_video_screen, flags) == 4);
+    assert!(std::mem::offset_of!(retro_video_screen, state) == 8);
+    assert!(std::mem::offset_of!(retro_video_screen, show) == 12);
+    assert!(std::mem::offset_of!(retro_video_screen, base) == 16);
+    assert!(std::mem::offset_of!(retro_video_screen, size) == 20);
+    assert!(std::mem::offset_of!(retro_video_screen, anchor) == 24);
+    assert!(std::mem::offset_of!(retro_video_screen, opacity) == 28);
+    assert!(std::mem::offset_of!(retro_video_screen, order) == 32);
+    assert!(std::mem::offset_of!(retro_video_screen, owners) == 36);
+    assert!(std::mem::offset_of!(retro_video_screen, swap_with) == 40);
+    assert!(std::mem::offset_of!(retro_video_screen, group) == 44);
+    assert!(std::mem::offset_of!(retro_video_screen, image) == 48);
+    assert!(std::mem::offset_of!(retro_video_screen, blend) == 52);
+    assert!(std::mem::offset_of!(retro_video_screen, z) == 56);
+    assert!(std::mem::offset_of!(retro_video_screen, x) == 60);
+    assert!(std::mem::offset_of!(retro_video_screen, y) == 64);
+    assert!(std::mem::offset_of!(retro_video_screen, width) == 68);
+    assert!(std::mem::offset_of!(retro_video_screen, height) == 72);
+
+    assert!(std::mem::size_of::<retro_video_views>() == 36);
+    assert!(std::mem::align_of::<retro_video_views>() == 4);
+    assert!(std::mem::offset_of!(retro_video_views, views) == 0);
+    assert!(std::mem::offset_of!(retro_video_views, num_views) == 4);
+    assert!(std::mem::offset_of!(retro_video_views, flags) == 8);
+    assert!(std::mem::offset_of!(retro_video_views, reference_space) == 12);
+    assert!(std::mem::offset_of!(retro_video_views, recommended_view_width) == 16);
+    assert!(std::mem::offset_of!(retro_video_views, recommended_view_height) == 20);
+    assert!(std::mem::offset_of!(retro_video_views, num_screens) == 24);
+    assert!(std::mem::offset_of!(retro_video_views, screens) == 28);
+    assert!(std::mem::offset_of!(retro_video_views, screens_left_out) == 32);
+
+    assert!(std::mem::size_of::<retro_video_screen_buffer>() == 24);
+    assert!(std::mem::align_of::<retro_video_screen_buffer>() == 4);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, screen) == 0);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, width) == 4);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, height) == 8);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, format) == 12);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, data) == 16);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, pitch) == 20);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -3380,6 +3709,69 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_display_metadata, geo) == 8);
     assert!(std::mem::offset_of!(retro_display_metadata, hdr) == 32);
     assert!(std::mem::offset_of!(retro_display_metadata, caps) == 120);
+
+    assert!(std::mem::size_of::<retro_video_view>() == 28);
+    assert!(std::mem::align_of::<retro_video_view>() == 4);
+    assert!(std::mem::offset_of!(retro_video_view, x) == 0);
+    assert!(std::mem::offset_of!(retro_video_view, y) == 4);
+    assert!(std::mem::offset_of!(retro_video_view, width) == 8);
+    assert!(std::mem::offset_of!(retro_video_view, height) == 12);
+    assert!(std::mem::offset_of!(retro_video_view, screen) == 16);
+    assert!(std::mem::offset_of!(retro_video_view, eye) == 20);
+    assert!(std::mem::offset_of!(retro_video_view, aspect_ratio) == 24);
+
+    assert!(std::mem::size_of::<retro_video_screen_image>() == 40);
+    assert!(std::mem::align_of::<retro_video_screen_image>() == 8);
+    assert!(std::mem::offset_of!(retro_video_screen_image, data) == 0);
+    assert!(std::mem::offset_of!(retro_video_screen_image, width) == 8);
+    assert!(std::mem::offset_of!(retro_video_screen_image, height) == 12);
+    assert!(std::mem::offset_of!(retro_video_screen_image, pitch) == 16);
+    assert!(std::mem::offset_of!(retro_video_screen_image, format) == 24);
+    assert!(std::mem::offset_of!(retro_video_screen_image, aspect_ratio) == 28);
+    assert!(std::mem::offset_of!(retro_video_screen_image, serial) == 32);
+
+    assert!(std::mem::size_of::<retro_video_screen>() == 88);
+    assert!(std::mem::align_of::<retro_video_screen>() == 8);
+    assert!(std::mem::offset_of!(retro_video_screen, name) == 0);
+    assert!(std::mem::offset_of!(retro_video_screen, flags) == 8);
+    assert!(std::mem::offset_of!(retro_video_screen, state) == 12);
+    assert!(std::mem::offset_of!(retro_video_screen, show) == 16);
+    assert!(std::mem::offset_of!(retro_video_screen, base) == 20);
+    assert!(std::mem::offset_of!(retro_video_screen, size) == 24);
+    assert!(std::mem::offset_of!(retro_video_screen, anchor) == 28);
+    assert!(std::mem::offset_of!(retro_video_screen, opacity) == 32);
+    assert!(std::mem::offset_of!(retro_video_screen, order) == 36);
+    assert!(std::mem::offset_of!(retro_video_screen, owners) == 40);
+    assert!(std::mem::offset_of!(retro_video_screen, swap_with) == 44);
+    assert!(std::mem::offset_of!(retro_video_screen, group) == 48);
+    assert!(std::mem::offset_of!(retro_video_screen, image) == 56);
+    assert!(std::mem::offset_of!(retro_video_screen, blend) == 64);
+    assert!(std::mem::offset_of!(retro_video_screen, z) == 68);
+    assert!(std::mem::offset_of!(retro_video_screen, x) == 72);
+    assert!(std::mem::offset_of!(retro_video_screen, y) == 76);
+    assert!(std::mem::offset_of!(retro_video_screen, width) == 80);
+    assert!(std::mem::offset_of!(retro_video_screen, height) == 84);
+
+    assert!(std::mem::size_of::<retro_video_views>() == 48);
+    assert!(std::mem::align_of::<retro_video_views>() == 8);
+    assert!(std::mem::offset_of!(retro_video_views, views) == 0);
+    assert!(std::mem::offset_of!(retro_video_views, num_views) == 8);
+    assert!(std::mem::offset_of!(retro_video_views, flags) == 12);
+    assert!(std::mem::offset_of!(retro_video_views, reference_space) == 16);
+    assert!(std::mem::offset_of!(retro_video_views, recommended_view_width) == 20);
+    assert!(std::mem::offset_of!(retro_video_views, recommended_view_height) == 24);
+    assert!(std::mem::offset_of!(retro_video_views, num_screens) == 28);
+    assert!(std::mem::offset_of!(retro_video_views, screens) == 32);
+    assert!(std::mem::offset_of!(retro_video_views, screens_left_out) == 40);
+
+    assert!(std::mem::size_of::<retro_video_screen_buffer>() == 32);
+    assert!(std::mem::align_of::<retro_video_screen_buffer>() == 8);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, screen) == 0);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, width) == 4);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, height) == 8);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, format) == 12);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, data) == 16);
+    assert!(std::mem::offset_of!(retro_video_screen_buffer, pitch) == 24);
 
     assert!(std::mem::size_of::<retro_variable>() == 16);
     assert!(std::mem::align_of::<retro_variable>() == 8);

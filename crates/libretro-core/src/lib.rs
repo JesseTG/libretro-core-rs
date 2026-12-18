@@ -32,6 +32,8 @@ mod sensors;
 mod subsystem;
 mod unix_time;
 mod vfs;
+mod video_views;
+mod vr;
 
 use netplay::NetpacketNotification;
 use std::any::Any;
@@ -161,6 +163,13 @@ pub use vfs::{
     VfsStatFlags, VfsVerityStatus, VfsVolume, VfsVolumeFlag, VfsVolumeFlags, VfsVolumeKind,
     VfsVolumeQueries, VfsVolumeQuery,
 };
+pub use video_views::{
+    VideoScreen, VideoScreenAnchor, VideoScreenBlend, VideoScreenBuffer, VideoScreenBufferPixels,
+    VideoScreenFlag, VideoScreenFlags, VideoScreenFormat, VideoScreenImage, VideoScreenShow,
+    VideoScreenState, VideoView, VideoViewEye, VideoViews, VideoViewsAccepted, VideoViewsStatus,
+    VideoViewsStatusFlags,
+};
+pub use vr::VrReferenceSpace;
 
 type CoreFactory = fn() -> CoreBundle;
 
@@ -2513,7 +2522,7 @@ pub mod __private {
             if !loaded {
                 // A request from content that did not load must not reach the next one.
                 state.requested_system_av_info = None;
-                state.forget_negotiated_audio();
+                state.forget_content_resources();
             }
             loaded
         })
@@ -2543,7 +2552,7 @@ pub mod __private {
             if !loaded {
                 // A request from content that did not load must not reach the next one.
                 state.requested_system_av_info = None;
-                state.forget_negotiated_audio();
+                state.forget_content_resources();
             }
             loaded
         })
@@ -2827,6 +2836,9 @@ struct CoreState {
     /// Counts `retro_unload_game` and `retro_deinit` calls, so an answer to
     /// a request is delivered only to the content session that made it.
     content_session: u64,
+    /// The open lend of each screen's image buffer.
+    video_screen_lends:
+        [Option<std::sync::Arc<video_views::VideoScreenLend>>; raw::RETRO_VIDEO_SCREENS_MAX],
 }
 
 /// A system AV info change taken out of the locked state, ready to be sent
@@ -2939,13 +2951,18 @@ impl CoreState {
     /// an answer still on its way is not delivered.
     fn end_content_session(&mut self) {
         self.requested_system_av_info = None;
-        self.forget_negotiated_audio();
+        self.forget_content_resources();
         self.content_session = self.content_session.wrapping_add(1);
     }
 
-    fn forget_negotiated_audio(&mut self) {
+    /// Drops what the frontend handed out for the content: negotiated audio
+    /// entry points and lent screen buffers.
+    fn forget_content_resources(&mut self) {
         self.callbacks.audio_sample_batch_float = None;
         self.callbacks.audio_sample_multi = raw::retro_audio_sample_multi_callback::default();
+        for lend in self.video_screen_lends.iter_mut().filter_map(Option::take) {
+            lend.close();
+        }
     }
 }
 
@@ -8139,6 +8156,208 @@ mod tests {
         let mut env = Environment { state: &mut state };
         assert_eq!(env.hdr_metadata(), None);
         assert_eq!(env.display_metadata(), None);
+    }
+
+    #[test]
+    fn video_views_reach_the_frontend_and_lent_buffers_end_when_taken() {
+        type CapturedScreen = (Option<String>, u32, u32, Option<(usize, u32, u32)>);
+
+        #[derive(Default)]
+        struct CapturedMap {
+            views: Vec<raw::retro_video_view>,
+            flags: u32,
+            screens: Vec<CapturedScreen>,
+        }
+
+        static MAPS: Mutex<Vec<CapturedMap>> = Mutex::new(Vec::new());
+        static LEFT_OUT: Mutex<u32> = Mutex::new(0);
+        static LENT: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+        unsafe extern "C" fn views_env(command: u32, data: *mut c_void) -> bool {
+            match command {
+                raw::RETRO_ENVIRONMENT_GET_VIDEO_VIEWS_STATUS => {
+                    unsafe {
+                        *data.cast::<u32>() = raw::RETRO_VIDEO_VIEWS_STATUS_PRESENTS
+                            | raw::RETRO_VIDEO_VIEWS_STATUS_SCREENS
+                            | raw::RETRO_VIDEO_VIEWS_STATUS_IMAGES
+                            | 1 << 20;
+                    }
+                    true
+                }
+                raw::RETRO_ENVIRONMENT_SET_VIDEO_VIEWS => {
+                    let map = unsafe { &mut *data.cast::<raw::retro_video_views>() };
+                    let views = if map.num_views == 0 {
+                        Vec::new()
+                    } else {
+                        unsafe { std::slice::from_raw_parts(map.views, map.num_views as usize) }
+                            .to_vec()
+                    };
+                    let screens = if map.num_screens == 0 {
+                        &[][..]
+                    } else {
+                        unsafe { std::slice::from_raw_parts(map.screens, map.num_screens as usize) }
+                    };
+                    let screens = screens
+                        .iter()
+                        .map(|screen| {
+                            let name = (!screen.name.is_null()).then(|| {
+                                unsafe { CStr::from_ptr(screen.name) }
+                                    .to_string_lossy()
+                                    .into_owned()
+                            });
+                            let image = (!screen.image.is_null()).then(|| {
+                                let image = unsafe { &*screen.image };
+                                (image.data as usize, image.serial, image.format)
+                            });
+                            (name, screen.show, screen.swap_with, image)
+                        })
+                        .collect();
+                    MAPS.lock().unwrap().push(CapturedMap {
+                        views,
+                        flags: map.flags,
+                        screens,
+                    });
+                    map.recommended_view_width = 1832;
+                    map.recommended_view_height = 1920;
+                    unsafe { *map.screens_left_out = *LEFT_OUT.lock().unwrap() };
+                    true
+                }
+                raw::RETRO_ENVIRONMENT_GET_VIDEO_SCREEN_BUFFER => {
+                    let request = unsafe { &mut *data.cast::<raw::retro_video_screen_buffer>() };
+                    request.pitch = request.width as usize * 4 + 8;
+                    let pixels = vec![0xAAu8; request.pitch * request.height as usize];
+                    request.data = Box::leak(pixels.into_boxed_slice()).as_mut_ptr().cast();
+                    LENT.lock().unwrap().push(request.data as usize);
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        let mut state = CoreState::default();
+        state.callbacks.environment = Some(views_env);
+        let mut env = Environment { state: &mut state };
+
+        assert_eq!(
+            env.video_views_status(),
+            VideoViewsStatus::Presents | VideoViewsStatus::Screens | VideoViewsStatus::Images
+        );
+
+        let mut buffer = env
+            .video_screen_buffer(1, 2, 2, VideoScreenFormat::Xrgb8888)
+            .expect("the frontend should lend");
+        assert_eq!(buffer.pitch(), 16);
+        {
+            let mut pixels = buffer.pixels().expect("the lend is open");
+            assert_eq!(pixels.len(), 16 + 8);
+            assert!(pixels.iter().all(|&byte| byte == 0));
+            pixels.fill(0x55);
+        }
+
+        let views = [VideoView::new(0, 0, 0, 256, 192).with_aspect_ratio(4.0 / 3.0)];
+        let main = VideoScreen {
+            name: Some(c"Main"),
+            ..Default::default()
+        };
+        fn over(buffer: &VideoScreenBuffer, serial: u32) -> VideoScreen<'_> {
+            VideoScreen {
+                show: VideoScreenShow::Over,
+                swap_with: Some(0),
+                image: Some(VideoScreenImage::lent(buffer, serial)),
+                ..Default::default()
+            }
+        }
+
+        let accepted = env
+            .set_video_views(&VideoViews {
+                views: &views,
+                screens: Some(&[main, over(&buffer, 1)]),
+                ..Default::default()
+            })
+            .expect("the map is accepted");
+        assert_eq!(accepted.recommended_view_size, Some((1832, 1920)));
+        assert!(!buffer.is_lent());
+        assert!(buffer.pixels().is_none());
+        {
+            let maps = MAPS.lock().unwrap();
+            let sent = maps.last().unwrap();
+            assert_eq!(
+                sent.views,
+                vec![raw::retro_video_view {
+                    width: 256,
+                    height: 192,
+                    aspect_ratio: 4.0 / 3.0,
+                    ..Default::default()
+                }]
+            );
+            assert_eq!(sent.flags, raw::RETRO_VIDEO_VIEWS_FLAG_SCREENS);
+            let lent = *LENT.lock().unwrap().last().unwrap();
+            assert_eq!(
+                sent.screens,
+                vec![
+                    (Some("Main".to_owned()), 0, 0, None),
+                    (
+                        None,
+                        raw::RETRO_VIDEO_SCREEN_SHOW_OVER,
+                        1,
+                        Some((lent, 1, 1))
+                    ),
+                ]
+            );
+        }
+
+        // A screen left out keeps its lend; asking again for it ends it.
+        *LEFT_OUT.lock().unwrap() = 0b10;
+        let kept = env
+            .video_screen_buffer(1, 2, 2, VideoScreenFormat::Xrgb8888)
+            .unwrap();
+        let accepted = env
+            .set_video_views(&VideoViews {
+                views: &views,
+                screens: Some(&[main, over(&kept, 2)]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(accepted.left_out(1));
+        assert!(kept.is_lent());
+        let replacement = env
+            .video_screen_buffer(1, 2, 2, VideoScreenFormat::Xrgb8888)
+            .unwrap();
+        assert!(!kept.is_lent());
+
+        // Maps the library cannot send never reach the frontend.
+        let sent_maps = MAPS.lock().unwrap().len();
+        let too_many = [VideoView::new(0, 0, 0, 1, 1); VideoViews::MAX_VIEWS + 1];
+        assert_eq!(
+            env.set_video_views(&VideoViews {
+                views: &too_many,
+                ..Default::default()
+            }),
+            None
+        );
+        assert_eq!(
+            env.set_video_views(&VideoViews {
+                views: &views,
+                screens: Some(&[over(&replacement, 3)]),
+                ..Default::default()
+            }),
+            None,
+            "a buffer lent for screen 1 cannot go on screen 0"
+        );
+        assert_eq!(MAPS.lock().unwrap().len(), sent_maps);
+
+        // Content unload ends every lend.
+        state.forget_content_resources();
+        assert!(!replacement.is_lent());
+
+        state.callbacks.environment = Some(vfs_env);
+        let mut env = Environment { state: &mut state };
+        assert!(env.video_views_status().is_empty());
+        assert_eq!(env.set_video_views(&VideoViews::default()), None);
+        assert!(
+            env.video_screen_buffer(0, 2, 2, VideoScreenFormat::Xrgb8888)
+                .is_none()
+        );
     }
 
     #[test]
