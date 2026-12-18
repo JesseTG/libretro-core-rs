@@ -20,6 +20,8 @@ mod glow_context;
 #[cfg(feature = "glow")]
 pub use glow;
 mod hw_render;
+mod hw_shared_context;
+mod hw_upscaler;
 mod input;
 mod memory;
 mod microphone;
@@ -82,6 +84,11 @@ pub use hw_render::{
     HwRenderInterface, HwRenderInterfaceType, OPENGL_COMPATIBILITY_HW_RENDER_LABEL,
     OPENGL_MODERN_PREFERRED_HW_RENDER_LABEL, opengl_compatibility_hw_render_candidates,
     opengl_modern_preferred_hw_render_candidates,
+};
+pub use hw_shared_context::{HwSharedContext, HwSharedContextCurrent, HwSharedContextInterface};
+pub use hw_upscaler::{
+    HwRenderUpscaler, HwUpscalerFlag, HwUpscalerFlags, HwUpscalerImage, HwUpscalerInputs,
+    HwUpscalerRequest,
 };
 pub use input::{
     AnalogAxis, AnalogStick, ControllerDescription, ControllerDevice, ControllerDeviceSubclass,
@@ -2848,6 +2855,11 @@ struct CoreState {
     /// The open lend of each screen's image buffer.
     video_screen_lends:
         [Option<std::sync::Arc<video_views::VideoScreenLend>>; raw::RETRO_VIDEO_SCREENS_MAX],
+    /// The upscaler's inputs, which the frontend reads as late as the next
+    /// video refresh.
+    upscaler_inputs: Option<Box<raw::retro_hw_upscaler_inputs>>,
+    /// The life of the hardware context that shared contexts belong to.
+    hw_context_life: Option<std::sync::Arc<hw_shared_context::HwContextLife>>,
 }
 
 /// A system AV info change taken out of the locked state, ready to be sent
@@ -2971,6 +2983,14 @@ impl CoreState {
         self.callbacks.audio_sample_multi = raw::retro_audio_sample_multi_callback::default();
         for lend in self.video_screen_lends.iter_mut().filter_map(Option::take) {
             lend.close();
+        }
+        self.end_hw_context_life();
+    }
+
+    /// Stops shared contexts from reaching a hardware context that is gone.
+    fn end_hw_context_life(&mut self) {
+        if let Some(life) = self.hw_context_life.take() {
+            life.end();
         }
     }
 }
@@ -3207,6 +3227,8 @@ unsafe extern "C" fn hw_context_reset_trampoline() {
 }
 
 fn dispatch_hw_context_reset(state: &mut CoreState) {
+    // Contexts shared with an earlier context share with nothing now.
+    state.end_hw_context_life();
     state.creating_glow_context_allowed = true;
     catch_state_callback(state, "hw_context_reset", (), |state| {
         state.with_core(|core, state| {
@@ -3227,6 +3249,8 @@ unsafe extern "C" fn hw_context_destroy_trampoline() {
                 core.hw_context_destroy(&mut runtime);
             });
         });
+        // Shared contexts the core kept are left to the frontend.
+        state.end_hw_context_life();
     });
 }
 
@@ -8611,6 +8635,180 @@ mod tests {
         state.callbacks.environment = Some(vfs_env);
         let mut env = Environment { state: &mut state };
         assert!(env.video_decode_interface().is_none());
+    }
+
+    #[test]
+    fn upscaler_inputs_outlive_the_call_that_sets_them() {
+        static SET: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+        unsafe extern "C" fn get_request(
+            _handle: *mut c_void,
+            request: *mut raw::retro_hw_upscaler_request,
+        ) -> bool {
+            let request = unsafe { &mut *request };
+            request.output_width = 1920;
+            request.render_width = 1280;
+            request.mip_bias = -1.585;
+            true
+        }
+        unsafe extern "C" fn set_inputs(
+            _handle: *mut c_void,
+            inputs: *const raw::retro_hw_upscaler_inputs,
+        ) {
+            SET.lock().unwrap().push(inputs as usize);
+        }
+        unsafe extern "C" fn upscaler_env(command: u32, data: *mut c_void) -> bool {
+            if command != raw::RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE {
+                return false;
+            }
+            let interface = Box::leak(Box::new(raw::retro_hw_render_upscaler_interface {
+                interface_version: raw::RETRO_HW_RENDER_UPSCALER_INTERFACE_VERSION,
+                handle: ptr::null_mut(),
+                get_request: Some(get_request),
+                set_inputs: Some(set_inputs),
+            }));
+            unsafe {
+                *data.cast::<*const raw::retro_hw_render_upscaler_interface>() = interface;
+            }
+            true
+        }
+
+        let mut state = CoreState::default();
+        state.callbacks.environment = Some(upscaler_env);
+        let mut env = Environment { state: &mut state };
+        let mut upscaler = env.hw_render_upscaler().expect("an upscaler");
+        let request = upscaler.request().expect("a request");
+        assert_eq!((request.output_width, request.render_width), (1920, 1280));
+        assert_eq!(request.mip_bias, -1.585);
+
+        let depth = HwUpscalerImage {
+            image: 9,
+            ..Default::default()
+        };
+        upscaler.set_inputs(Some(&HwUpscalerInputs {
+            jitter: [0.5, 0.0],
+            ..HwUpscalerInputs::new(HwUpscalerImage::default(), depth)
+        }));
+        let mut env = Environment { state: &mut state };
+        env.hw_render_upscaler()
+            .expect("an upscaler")
+            .set_inputs(Some(&HwUpscalerInputs {
+                flags: HwUpscalerFlag::Reset.into(),
+                ..HwUpscalerInputs::new(HwUpscalerImage::default(), depth)
+            }));
+        let set = SET.lock().unwrap().clone();
+        assert_eq!(set.len(), 2);
+        // The frontend reads the pointer it holds at the video refresh: the
+        // second call's inputs are there, at the first call's address.
+        assert_eq!(set[0], set[1]);
+        let held = unsafe { *(set[1] as *const raw::retro_hw_upscaler_inputs) };
+        assert_eq!(held.flags, raw::RETRO_HW_UPSCALER_RESET);
+        assert_eq!((held.depth.image, held.jitter_x), (9, 0.0));
+
+        let mut env = Environment { state: &mut state };
+        env.hw_render_upscaler()
+            .expect("an upscaler")
+            .set_inputs(None);
+        assert_eq!(SET.lock().unwrap().last(), Some(&0));
+
+        state.callbacks.environment = Some(vfs_env);
+        let mut env = Environment { state: &mut state };
+        assert!(env.hw_render_upscaler().is_none());
+    }
+
+    #[test]
+    fn shared_contexts_end_with_the_hardware_context() {
+        static CALLS: Mutex<Vec<(&str, bool)>> = Mutex::new(Vec::new());
+
+        unsafe extern "C" fn create() -> *mut raw::retro_hw_shared_context {
+            CALLS.lock().unwrap().push(("create", true));
+            Box::into_raw(Box::new(0u8)).cast()
+        }
+        unsafe extern "C" fn make_current(
+            _context: *mut raw::retro_hw_shared_context,
+            current: bool,
+        ) -> bool {
+            CALLS.lock().unwrap().push(("make_current", current));
+            true
+        }
+        unsafe extern "C" fn destroy(context: *mut raw::retro_hw_shared_context) {
+            drop(unsafe { Box::from_raw(context.cast::<u8>()) });
+            CALLS.lock().unwrap().push(("destroy", true));
+        }
+        unsafe extern "C" fn shared_env(command: u32, data: *mut c_void) -> bool {
+            if command != raw::RETRO_ENVIRONMENT_GET_HW_SHARED_CONTEXT_INTERFACE {
+                return false;
+            }
+            let interface = Box::leak(Box::new(raw::retro_hw_shared_context_interface {
+                interface_version: raw::RETRO_HW_SHARED_CONTEXT_INTERFACE_VERSION,
+                create: Some(create),
+                make_current: Some(make_current),
+                destroy: Some(destroy),
+            }));
+            unsafe {
+                *data.cast::<*const raw::retro_hw_shared_context_interface>() = interface;
+            }
+            true
+        }
+        fn take_calls() -> Vec<(&'static str, bool)> {
+            std::mem::take(&mut *CALLS.lock().unwrap())
+        }
+
+        let mut state = CoreState::default();
+        state.callbacks.environment = Some(shared_env);
+        let mut env = Environment { state: &mut state };
+        let interface = env.hw_shared_context_interface().expect("an interface");
+        let mut worker_context = interface.create().expect("a context");
+        let other_thread = interface.clone();
+        assert!(
+            std::thread::spawn(move || other_thread.create().is_none())
+                .join()
+                .unwrap()
+        );
+
+        // Made current on a worker, and none current when the guard drops.
+        let mut worker_context = std::thread::spawn(move || {
+            drop(worker_context.make_current().expect("current"));
+            worker_context
+        })
+        .join()
+        .unwrap();
+        // A forgotten guard leaves the context current: it is not made
+        // current again or destroyed.
+        let mut forgotten = interface.create().expect("a context");
+        std::mem::forget(forgotten.make_current().expect("current"));
+        assert!(forgotten.make_current().is_none());
+        drop(forgotten);
+        drop(interface.create().expect("a context"));
+        assert_eq!(
+            take_calls(),
+            [
+                ("create", true),
+                ("make_current", true),
+                ("make_current", false),
+                ("create", true),
+                ("make_current", true),
+                ("create", true),
+                ("destroy", true),
+            ]
+        );
+
+        // Once the hardware context ends, nothing reaches the frontend.
+        state.forget_content_resources();
+        assert!(worker_context.make_current().is_none());
+        assert!(interface.create().is_none());
+        drop(worker_context);
+        assert_eq!(take_calls(), []);
+
+        // A new interface gets a new life.
+        let mut env = Environment { state: &mut state };
+        let interface = env.hw_shared_context_interface().expect("an interface");
+        drop(interface.create().expect("a context"));
+        assert_eq!(take_calls(), [("create", true), ("destroy", true)]);
+
+        state.callbacks.environment = Some(vfs_env);
+        let mut env = Environment { state: &mut state };
+        assert!(env.hw_shared_context_interface().is_none());
     }
 
     #[test]

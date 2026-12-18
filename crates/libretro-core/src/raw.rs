@@ -192,6 +192,10 @@ pub const RETRO_ENVIRONMENT_GET_VIDEO_DECODE_INTERFACE: u32 = 99 | RETRO_ENVIRON
 pub const RETRO_ENVIRONMENT_GET_VR_CONTROLLER_POSES: u32 = 100 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_HDR_METADATA: u32 = 101 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_DISPLAY_METADATA: u32 = 102 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE: u32 =
+    103 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_HW_SHARED_CONTEXT_INTERFACE: u32 =
+    104 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME: u32 = 105 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_EXECUTION_PHASE: u32 = 106 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_VIDEO_SCREEN_BUFFER: u32 = 108 | RETRO_ENVIRONMENT_EXPERIMENTAL;
@@ -352,6 +356,13 @@ pub const RETRO_VIDEO_DECODE_DEFER_PLANES: u32 = 1 << 0;
 /// an `unsigned`.
 pub const RETRO_VIDEO_DECODE_GPU_VULKAN: u32 = 1;
 pub const RETRO_VIDEO_DECODE_GPU_D3D11: u32 = 2;
+pub const RETRO_HW_RENDER_UPSCALER_INTERFACE_VERSION: u32 = 1;
+pub const RETRO_HW_UPSCALER_MV_JITTERED: u32 = 1 << 0;
+pub const RETRO_HW_UPSCALER_DEPTH_INVERTED: u32 = 1 << 1;
+pub const RETRO_HW_UPSCALER_HDR: u32 = 1 << 2;
+pub const RETRO_HW_UPSCALER_RESET: u32 = 1 << 3;
+pub const RETRO_HW_UPSCALER_MV_OUTPUT_RES: u32 = 1 << 4;
+pub const RETRO_HW_SHARED_CONTEXT_INTERFACE_VERSION: u32 = 1;
 pub const RETRO_AUDIO_SPEAKER_FRONT_LEFT: u32 = 0x001;
 pub const RETRO_AUDIO_SPEAKER_FRONT_RIGHT: u32 = 0x002;
 pub const RETRO_AUDIO_SPEAKER_FRONT_CENTER: u32 = 0x004;
@@ -1902,6 +1913,77 @@ pub struct retro_video_decode_interface {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct retro_hw_upscaler_image {
+    pub image: u64,
+    pub view: u64,
+    pub format: u32,
+    pub state: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct retro_hw_upscaler_inputs {
+    pub flags: u32,
+    pub motion_vectors: retro_hw_upscaler_image,
+    pub depth: retro_hw_upscaler_image,
+    pub exposure: retro_hw_upscaler_image,
+    pub transparency_mask: retro_hw_upscaler_image,
+    pub jitter_x: f32,
+    pub jitter_y: f32,
+    pub mv_scale_x: f32,
+    pub mv_scale_y: f32,
+    pub pre_exposure: f32,
+    pub exposure_scale: f32,
+    pub frame_time_ms: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct retro_hw_upscaler_request {
+    pub output_width: u32,
+    pub output_height: u32,
+    pub render_width: u32,
+    pub render_height: u32,
+    pub min_render_width: u32,
+    pub min_render_height: u32,
+    pub max_render_width: u32,
+    pub max_render_height: u32,
+    pub flags: u32,
+    pub mip_bias: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct retro_hw_render_upscaler_interface {
+    pub interface_version: u32,
+    pub handle: *mut c_void,
+    pub get_request: Option<
+        unsafe extern "C" fn(handle: *mut c_void, request: *mut retro_hw_upscaler_request) -> bool,
+    >,
+    pub set_inputs:
+        Option<unsafe extern "C" fn(handle: *mut c_void, inputs: *const retro_hw_upscaler_inputs)>,
+}
+
+#[repr(C)]
+#[derive(Debug)]
+pub struct retro_hw_shared_context {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct retro_hw_shared_context_interface {
+    pub interface_version: u32,
+    pub create: Option<unsafe extern "C" fn() -> *mut retro_hw_shared_context>,
+    pub make_current:
+        Option<unsafe extern "C" fn(ctx: *mut retro_hw_shared_context, current: bool) -> bool>,
+    pub destroy: Option<unsafe extern "C" fn(ctx: *mut retro_hw_shared_context)>,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct retro_system_av_info {
     pub geometry: retro_game_geometry,
@@ -2798,6 +2880,63 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_video_decode_interface, set_tag) == 36);
     assert!(std::mem::offset_of!(retro_video_decode_interface, get_tag) == 40);
 
+    assert!(std::mem::size_of::<retro_hw_upscaler_image>() == 32);
+    assert!(std::mem::align_of::<retro_hw_upscaler_image>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, image) == 0);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, view) == 8);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, format) == 16);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, state) == 20);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, width) == 24);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, height) == 28);
+
+    assert!(std::mem::size_of::<retro_hw_upscaler_inputs>() == by_u64_align(160, 168));
+    assert!(std::mem::align_of::<retro_hw_upscaler_inputs>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, flags) == 0);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, motion_vectors) == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, depth) == by_u64_align(36, 40));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, exposure) == by_u64_align(68, 72));
+    assert!(
+        std::mem::offset_of!(retro_hw_upscaler_inputs, transparency_mask) == by_u64_align(100, 104)
+    );
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, jitter_x) == by_u64_align(132, 136));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, jitter_y) == by_u64_align(136, 140));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, mv_scale_x) == by_u64_align(140, 144));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, mv_scale_y) == by_u64_align(144, 148));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, pre_exposure) == by_u64_align(148, 152));
+    assert!(
+        std::mem::offset_of!(retro_hw_upscaler_inputs, exposure_scale) == by_u64_align(152, 156)
+    );
+    assert!(
+        std::mem::offset_of!(retro_hw_upscaler_inputs, frame_time_ms) == by_u64_align(156, 160)
+    );
+
+    assert!(std::mem::size_of::<retro_hw_upscaler_request>() == 40);
+    assert!(std::mem::align_of::<retro_hw_upscaler_request>() == 4);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, output_width) == 0);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, output_height) == 4);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, render_width) == 8);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, render_height) == 12);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, min_render_width) == 16);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, min_render_height) == 20);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, max_render_width) == 24);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, max_render_height) == 28);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, flags) == 32);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, mip_bias) == 36);
+
+    assert!(std::mem::size_of::<retro_hw_render_upscaler_interface>() == 16);
+    assert!(std::mem::align_of::<retro_hw_render_upscaler_interface>() == 4);
+    assert!(std::mem::offset_of!(retro_hw_render_upscaler_interface, interface_version) == 0);
+    assert!(std::mem::offset_of!(retro_hw_render_upscaler_interface, handle) == 4);
+    assert!(std::mem::offset_of!(retro_hw_render_upscaler_interface, get_request) == 8);
+    assert!(std::mem::offset_of!(retro_hw_render_upscaler_interface, set_inputs) == 12);
+
+    assert!(std::mem::size_of::<retro_hw_shared_context_interface>() == 16);
+    assert!(std::mem::align_of::<retro_hw_shared_context_interface>() == 4);
+    assert!(std::mem::offset_of!(retro_hw_shared_context_interface, interface_version) == 0);
+    assert!(std::mem::offset_of!(retro_hw_shared_context_interface, create) == 4);
+    assert!(std::mem::offset_of!(retro_hw_shared_context_interface, make_current) == 8);
+    assert!(std::mem::offset_of!(retro_hw_shared_context_interface, destroy) == 12);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -3576,6 +3715,63 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_video_decode_interface, set_tag) == 36);
     assert!(std::mem::offset_of!(retro_video_decode_interface, get_tag) == 40);
 
+    assert!(std::mem::size_of::<retro_hw_upscaler_image>() == 32);
+    assert!(std::mem::align_of::<retro_hw_upscaler_image>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, image) == 0);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, view) == 8);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, format) == 16);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, state) == 20);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, width) == 24);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, height) == 28);
+
+    assert!(std::mem::size_of::<retro_hw_upscaler_inputs>() == by_u64_align(160, 168));
+    assert!(std::mem::align_of::<retro_hw_upscaler_inputs>() == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, flags) == 0);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, motion_vectors) == by_u64_align(4, 8));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, depth) == by_u64_align(36, 40));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, exposure) == by_u64_align(68, 72));
+    assert!(
+        std::mem::offset_of!(retro_hw_upscaler_inputs, transparency_mask) == by_u64_align(100, 104)
+    );
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, jitter_x) == by_u64_align(132, 136));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, jitter_y) == by_u64_align(136, 140));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, mv_scale_x) == by_u64_align(140, 144));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, mv_scale_y) == by_u64_align(144, 148));
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, pre_exposure) == by_u64_align(148, 152));
+    assert!(
+        std::mem::offset_of!(retro_hw_upscaler_inputs, exposure_scale) == by_u64_align(152, 156)
+    );
+    assert!(
+        std::mem::offset_of!(retro_hw_upscaler_inputs, frame_time_ms) == by_u64_align(156, 160)
+    );
+
+    assert!(std::mem::size_of::<retro_hw_upscaler_request>() == 40);
+    assert!(std::mem::align_of::<retro_hw_upscaler_request>() == 4);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, output_width) == 0);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, output_height) == 4);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, render_width) == 8);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, render_height) == 12);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, min_render_width) == 16);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, min_render_height) == 20);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, max_render_width) == 24);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, max_render_height) == 28);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, flags) == 32);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, mip_bias) == 36);
+
+    assert!(std::mem::size_of::<retro_hw_render_upscaler_interface>() == 16);
+    assert!(std::mem::align_of::<retro_hw_render_upscaler_interface>() == 4);
+    assert!(std::mem::offset_of!(retro_hw_render_upscaler_interface, interface_version) == 0);
+    assert!(std::mem::offset_of!(retro_hw_render_upscaler_interface, handle) == 4);
+    assert!(std::mem::offset_of!(retro_hw_render_upscaler_interface, get_request) == 8);
+    assert!(std::mem::offset_of!(retro_hw_render_upscaler_interface, set_inputs) == 12);
+
+    assert!(std::mem::size_of::<retro_hw_shared_context_interface>() == 16);
+    assert!(std::mem::align_of::<retro_hw_shared_context_interface>() == 4);
+    assert!(std::mem::offset_of!(retro_hw_shared_context_interface, interface_version) == 0);
+    assert!(std::mem::offset_of!(retro_hw_shared_context_interface, create) == 4);
+    assert!(std::mem::offset_of!(retro_hw_shared_context_interface, make_current) == 8);
+    assert!(std::mem::offset_of!(retro_hw_shared_context_interface, destroy) == 12);
+
     assert!(std::mem::size_of::<retro_variable>() == 8);
     assert!(std::mem::align_of::<retro_variable>() == 4);
     assert!(std::mem::offset_of!(retro_variable, key) == 0);
@@ -4245,6 +4441,57 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_video_decode_interface, get_gpu_frame) == 64);
     assert!(std::mem::offset_of!(retro_video_decode_interface, set_tag) == 72);
     assert!(std::mem::offset_of!(retro_video_decode_interface, get_tag) == 80);
+
+    assert!(std::mem::size_of::<retro_hw_upscaler_image>() == 32);
+    assert!(std::mem::align_of::<retro_hw_upscaler_image>() == 8);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, image) == 0);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, view) == 8);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, format) == 16);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, state) == 20);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, width) == 24);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_image, height) == 28);
+
+    assert!(std::mem::size_of::<retro_hw_upscaler_inputs>() == 168);
+    assert!(std::mem::align_of::<retro_hw_upscaler_inputs>() == 8);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, flags) == 0);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, motion_vectors) == 8);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, depth) == 40);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, exposure) == 72);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, transparency_mask) == 104);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, jitter_x) == 136);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, jitter_y) == 140);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, mv_scale_x) == 144);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, mv_scale_y) == 148);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, pre_exposure) == 152);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, exposure_scale) == 156);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_inputs, frame_time_ms) == 160);
+
+    assert!(std::mem::size_of::<retro_hw_upscaler_request>() == 40);
+    assert!(std::mem::align_of::<retro_hw_upscaler_request>() == 4);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, output_width) == 0);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, output_height) == 4);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, render_width) == 8);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, render_height) == 12);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, min_render_width) == 16);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, min_render_height) == 20);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, max_render_width) == 24);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, max_render_height) == 28);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, flags) == 32);
+    assert!(std::mem::offset_of!(retro_hw_upscaler_request, mip_bias) == 36);
+
+    assert!(std::mem::size_of::<retro_hw_render_upscaler_interface>() == 32);
+    assert!(std::mem::align_of::<retro_hw_render_upscaler_interface>() == 8);
+    assert!(std::mem::offset_of!(retro_hw_render_upscaler_interface, interface_version) == 0);
+    assert!(std::mem::offset_of!(retro_hw_render_upscaler_interface, handle) == 8);
+    assert!(std::mem::offset_of!(retro_hw_render_upscaler_interface, get_request) == 16);
+    assert!(std::mem::offset_of!(retro_hw_render_upscaler_interface, set_inputs) == 24);
+
+    assert!(std::mem::size_of::<retro_hw_shared_context_interface>() == 32);
+    assert!(std::mem::align_of::<retro_hw_shared_context_interface>() == 8);
+    assert!(std::mem::offset_of!(retro_hw_shared_context_interface, interface_version) == 0);
+    assert!(std::mem::offset_of!(retro_hw_shared_context_interface, create) == 8);
+    assert!(std::mem::offset_of!(retro_hw_shared_context_interface, make_current) == 16);
+    assert!(std::mem::offset_of!(retro_hw_shared_context_interface, destroy) == 24);
 
     assert!(std::mem::size_of::<retro_variable>() == 16);
     assert!(std::mem::align_of::<retro_variable>() == 8);
