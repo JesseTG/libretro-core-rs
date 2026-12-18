@@ -7,6 +7,7 @@
 //! it does not wrap GL commands or own the frontend's context.
 //! See the book's OpenGL tutorial for a complete lifecycle example.
 
+mod audio;
 mod av;
 mod callbacks;
 mod camera;
@@ -42,6 +43,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::{Mutex, OnceLock};
 
+pub use audio::{
+    AudioChannelLayout, AudioSampleFormat, AudioSampleFormats, AudioSpeaker, AudioSpeakers,
+};
 pub use av::{
     GameGeometry, SystemAvInfo, SystemAvInfoResponse, SystemTiming, bounded_game_geometry,
     exact_audio_frames_per_video_frame, fixed_system_av_info, game_geometry, silent_stereo_frames,
@@ -2016,6 +2020,51 @@ impl<'a> Runtime<'a> {
         unsafe { callback(frames.as_ptr().cast::<i16>(), frames.len()) }
     }
 
+    /// Sends stereo frames of samples in -1.0..=1.0, once
+    /// `Environment::negotiate_float_audio` has returned `true`.
+    pub fn audio_sample_batch_float(&self, frames: &[[f32; 2]]) -> usize {
+        let Some(callback) = self.state.callbacks.audio_sample_batch_float else {
+            return 0;
+        };
+        // SAFETY: `callback` comes from the frontend via the libretro ABI.
+        unsafe { callback(frames.as_ptr().cast::<f32>(), frames.len()) }
+    }
+
+    /// Sends interleaved `layout` frames, once
+    /// `Environment::negotiate_multichannel_audio` has returned `Some`.
+    ///
+    /// Returns 0 without calling the frontend when `samples` ends in a partial
+    /// frame.
+    pub fn audio_sample_batch_multi(&self, layout: AudioChannelLayout, samples: &[i16]) -> usize {
+        let Some(callback) = self.state.callbacks.audio_sample_multi.batch_int16 else {
+            return 0;
+        };
+        let Some(frames) = layout.frames_in(samples.len()) else {
+            return 0;
+        };
+        // SAFETY: `callback` comes from the frontend via the libretro ABI, and
+        // `samples` holds `frames` whole frames of `layout`.
+        unsafe { callback(samples.as_ptr(), frames, layout.channels(), layout.as_raw()) }
+    }
+
+    /// Like `audio_sample_batch_multi`, with samples in -1.0..=1.0, once
+    /// `negotiate_multichannel_audio` has returned `AudioSampleFormat::Float`.
+    pub fn audio_sample_batch_multi_float(
+        &self,
+        layout: AudioChannelLayout,
+        samples: &[f32],
+    ) -> usize {
+        let Some(callback) = self.state.callbacks.audio_sample_multi.batch_float else {
+            return 0;
+        };
+        let Some(frames) = layout.frames_in(samples.len()) else {
+            return 0;
+        };
+        // SAFETY: `callback` comes from the frontend via the libretro ABI, and
+        // `samples` holds `frames` whole frames of `layout`.
+        unsafe { callback(samples.as_ptr(), frames, layout.channels(), layout.as_raw()) }
+    }
+
     /// Returns the current frontend render target, including the default framebuffer (zero).
     ///
     /// Query this each frame while the hardware context is active. `None` means
@@ -2403,6 +2452,7 @@ pub mod __private {
             if !loaded {
                 // A request from content that did not load must not reach the next one.
                 state.requested_system_av_info = None;
+                state.forget_negotiated_audio();
             }
             loaded
         })
@@ -2432,6 +2482,7 @@ pub mod __private {
             if !loaded {
                 // A request from content that did not load must not reach the next one.
                 state.requested_system_av_info = None;
+                state.forget_negotiated_audio();
             }
             loaded
         })
@@ -2657,6 +2708,9 @@ struct CoreCallbacks {
     audio_sample_batch: raw::retro_audio_sample_batch_t,
     input_poll: raw::retro_input_poll_t,
     input_state: raw::retro_input_state_t,
+    /// Negotiated in `load_game`; valid until `retro_unload_game`.
+    audio_sample_batch_float: raw::retro_audio_sample_batch_float_t,
+    audio_sample_multi: raw::retro_audio_sample_multi_callback,
 }
 
 struct ContentInfoOverrideStorage {
@@ -2816,7 +2870,13 @@ impl CoreState {
     /// an answer still on its way is not delivered.
     fn end_content_session(&mut self) {
         self.requested_system_av_info = None;
+        self.forget_negotiated_audio();
         self.content_session = self.content_session.wrapping_add(1);
+    }
+
+    fn forget_negotiated_audio(&mut self) {
+        self.callbacks.audio_sample_batch_float = None;
+        self.callbacks.audio_sample_multi = raw::retro_audio_sample_multi_callback::default();
     }
 }
 
@@ -7746,6 +7806,118 @@ mod tests {
         state.callbacks.environment = Some(vfs_env);
         let mut env = Environment { state: &mut state };
         assert_eq!(env.vfs_authorized_locations(), None);
+    }
+
+    #[test]
+    fn negotiated_audio_reaches_the_frontend_until_the_session_ends() {
+        #[derive(Debug, PartialEq)]
+        enum Batch {
+            Float(Vec<f32>),
+            Multi(Vec<i16>, u32, u32),
+            MultiFloat(Vec<f32>, u32, u32),
+        }
+        static BATCHES: Mutex<Vec<Batch>> = Mutex::new(Vec::new());
+
+        unsafe extern "C" fn batch_float(data: *const f32, frames: usize) -> usize {
+            let samples = unsafe { std::slice::from_raw_parts(data, frames * 2) };
+            BATCHES.lock().unwrap().push(Batch::Float(samples.to_vec()));
+            frames
+        }
+        unsafe extern "C" fn batch_multi(
+            data: *const i16,
+            frames: usize,
+            channels: u32,
+            layout: u32,
+        ) -> usize {
+            let samples = unsafe { std::slice::from_raw_parts(data, frames * channels as usize) };
+            BATCHES
+                .lock()
+                .unwrap()
+                .push(Batch::Multi(samples.to_vec(), channels, layout));
+            frames
+        }
+        unsafe extern "C" fn batch_multi_float(
+            data: *const f32,
+            frames: usize,
+            channels: u32,
+            layout: u32,
+        ) -> usize {
+            let samples = unsafe { std::slice::from_raw_parts(data, frames * channels as usize) };
+            BATCHES
+                .lock()
+                .unwrap()
+                .push(Batch::MultiFloat(samples.to_vec(), channels, layout));
+            frames
+        }
+        unsafe extern "C" fn audio_env(command: u32, data: *mut c_void) -> bool {
+            match command {
+                raw::RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_FLOAT => {
+                    let callback =
+                        unsafe { &mut *data.cast::<raw::retro_audio_sample_float_callback>() };
+                    callback.batch = Some(batch_float);
+                    true
+                }
+                raw::RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_MULTI => {
+                    let callback =
+                        unsafe { &mut *data.cast::<raw::retro_audio_sample_multi_callback>() };
+                    callback.batch_int16 = Some(batch_multi);
+                    callback.batch_float = Some(batch_multi_float);
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        let mut state = CoreState::default();
+        state.callbacks.environment = Some(audio_env);
+        let mut env = Environment { state: &mut state };
+        assert!(env.negotiate_float_audio());
+        assert_eq!(
+            env.negotiate_multichannel_audio(),
+            Some(AudioSampleFormat::Int16 | AudioSampleFormat::Float)
+        );
+
+        let runtime = Runtime { state: &mut state };
+        let surround: Vec<i16> = (1..=12).collect();
+        assert_eq!(runtime.audio_sample_batch_float(&[[0.5, -0.5]]), 1);
+        assert_eq!(
+            runtime.audio_sample_batch_multi(AudioChannelLayout::SURROUND_5_1, &surround),
+            2
+        );
+        assert_eq!(
+            runtime.audio_sample_batch_multi(AudioChannelLayout::SURROUND_5_1, &surround[..7]),
+            0
+        );
+        assert_eq!(
+            runtime.audio_sample_batch_multi_float(AudioChannelLayout::MONO, &[0.25]),
+            1
+        );
+        assert_eq!(
+            *BATCHES.lock().unwrap(),
+            vec![
+                Batch::Float(vec![0.5, -0.5]),
+                Batch::Multi(surround, 6, raw::RETRO_AUDIO_LAYOUT_5_1),
+                Batch::MultiFloat(vec![0.25], 1, raw::RETRO_AUDIO_LAYOUT_MONO),
+            ]
+        );
+
+        state.end_content_session();
+        let runtime = Runtime { state: &mut state };
+        assert_eq!(runtime.audio_sample_batch_float(&[[0.5, -0.5]]), 0);
+        assert_eq!(
+            runtime.audio_sample_batch_multi(AudioChannelLayout::STEREO, &[1, 2]),
+            0
+        );
+        assert_eq!(BATCHES.lock().unwrap().len(), 3);
+
+        let mut env = Environment { state: &mut state };
+        assert!(env.negotiate_float_audio());
+        state.callbacks.environment = Some(vfs_env);
+        let mut env = Environment { state: &mut state };
+        assert!(!env.negotiate_float_audio());
+        assert_eq!(env.negotiate_multichannel_audio(), None);
+        let runtime = Runtime { state: &mut state };
+        assert_eq!(runtime.audio_sample_batch_float(&[[0.5, -0.5]]), 0);
     }
 
     #[test]

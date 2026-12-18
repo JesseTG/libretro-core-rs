@@ -174,7 +174,9 @@ pub const RETRO_ENVIRONMENT_GET_PLAYLIST_DIRECTORY: u32 = 79;
 pub const RETRO_ENVIRONMENT_GET_FILE_BROWSER_START_DIRECTORY: u32 = 80;
 pub const RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE: u32 = 81 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX: u32 = 82 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_FLOAT: u32 = 85 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_VFS_AUTHORIZED_LOCATIONS: u32 = 93 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_MULTI: u32 = 94 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 
 pub const RETRO_AV_ENABLE_VIDEO: u32 = 1 << 0;
 pub const RETRO_AV_ENABLE_AUDIO: u32 = 1 << 1;
@@ -253,6 +255,33 @@ pub const RETRO_VFS_VOLUME_WANT_FLAGS: u32 = 1 << 0;
 pub const RETRO_VFS_VOLUME_WANT_MOUNT: u32 = 1 << 1;
 pub const RETRO_VFS_VOLUME_WANT_KIND: u32 = 1 << 2;
 pub const RETRO_VFS_VERITY_MAX: usize = 64;
+pub const RETRO_AUDIO_SPEAKER_FRONT_LEFT: u32 = 0x001;
+pub const RETRO_AUDIO_SPEAKER_FRONT_RIGHT: u32 = 0x002;
+pub const RETRO_AUDIO_SPEAKER_FRONT_CENTER: u32 = 0x004;
+pub const RETRO_AUDIO_SPEAKER_LOW_FREQUENCY: u32 = 0x008;
+pub const RETRO_AUDIO_SPEAKER_BACK_LEFT: u32 = 0x010;
+pub const RETRO_AUDIO_SPEAKER_BACK_RIGHT: u32 = 0x020;
+pub const RETRO_AUDIO_SPEAKER_FRONT_LEFT_OF_CENTER: u32 = 0x040;
+pub const RETRO_AUDIO_SPEAKER_FRONT_RIGHT_OF_CENTER: u32 = 0x080;
+pub const RETRO_AUDIO_SPEAKER_BACK_CENTER: u32 = 0x100;
+pub const RETRO_AUDIO_SPEAKER_SIDE_LEFT: u32 = 0x200;
+pub const RETRO_AUDIO_SPEAKER_SIDE_RIGHT: u32 = 0x400;
+pub const RETRO_AUDIO_LAYOUT_MONO: u32 = RETRO_AUDIO_SPEAKER_FRONT_CENTER;
+pub const RETRO_AUDIO_LAYOUT_STEREO: u32 =
+    RETRO_AUDIO_SPEAKER_FRONT_LEFT | RETRO_AUDIO_SPEAKER_FRONT_RIGHT;
+pub const RETRO_AUDIO_LAYOUT_2_1: u32 =
+    RETRO_AUDIO_LAYOUT_STEREO | RETRO_AUDIO_SPEAKER_LOW_FREQUENCY;
+pub const RETRO_AUDIO_LAYOUT_QUAD: u32 =
+    RETRO_AUDIO_LAYOUT_STEREO | RETRO_AUDIO_SPEAKER_BACK_LEFT | RETRO_AUDIO_SPEAKER_BACK_RIGHT;
+pub const RETRO_AUDIO_LAYOUT_5_1: u32 =
+    RETRO_AUDIO_LAYOUT_QUAD | RETRO_AUDIO_SPEAKER_FRONT_CENTER | RETRO_AUDIO_SPEAKER_LOW_FREQUENCY;
+pub const RETRO_AUDIO_LAYOUT_5_1_SIDE: u32 = RETRO_AUDIO_LAYOUT_STEREO
+    | RETRO_AUDIO_SPEAKER_FRONT_CENTER
+    | RETRO_AUDIO_SPEAKER_LOW_FREQUENCY
+    | RETRO_AUDIO_SPEAKER_SIDE_LEFT
+    | RETRO_AUDIO_SPEAKER_SIDE_RIGHT;
+pub const RETRO_AUDIO_LAYOUT_7_1: u32 =
+    RETRO_AUDIO_LAYOUT_5_1 | RETRO_AUDIO_SPEAKER_SIDE_LEFT | RETRO_AUDIO_SPEAKER_SIDE_RIGHT;
 pub const RETRO_SENSOR_ACCELEROMETER_X: u32 = 0;
 pub const RETRO_SENSOR_ACCELEROMETER_Y: u32 = 1;
 pub const RETRO_SENSOR_ACCELEROMETER_Z: u32 = 2;
@@ -307,6 +336,14 @@ pub type retro_video_refresh_t =
 pub type retro_audio_sample_t = Option<unsafe extern "C" fn(left: i16, right: i16)>;
 pub type retro_audio_sample_batch_t =
     Option<unsafe extern "C" fn(data: *const i16, frames: usize) -> usize>;
+pub type retro_audio_sample_batch_float_t =
+    Option<unsafe extern "C" fn(data: *const f32, frames: usize) -> usize>;
+pub type retro_audio_sample_batch_multi_int16_t = Option<
+    unsafe extern "C" fn(data: *const i16, frames: usize, channels: u32, layout: u32) -> usize,
+>;
+pub type retro_audio_sample_batch_multi_float_t = Option<
+    unsafe extern "C" fn(data: *const f32, frames: usize, channels: u32, layout: u32) -> usize,
+>;
 pub type retro_audio_callback_t = Option<unsafe extern "C" fn()>;
 pub type retro_audio_set_state_callback_t = Option<unsafe extern "C" fn(enabled: bool)>;
 pub type retro_audio_buffer_status_callback_t =
@@ -1280,6 +1317,19 @@ pub struct retro_audio_buffer_status_callback {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
+pub struct retro_audio_sample_float_callback {
+    pub batch: retro_audio_sample_batch_float_t,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct retro_audio_sample_multi_callback {
+    pub batch_int16: retro_audio_sample_batch_multi_int16_t,
+    pub batch_float: retro_audio_sample_batch_multi_float_t,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct retro_frame_time_callback {
     pub callback: retro_frame_time_callback_t,
     pub reference: retro_usec_t,
@@ -1942,6 +1992,15 @@ const _: () = {
     assert!(std::mem::align_of::<retro_audio_buffer_status_callback>() == 4);
     assert!(std::mem::offset_of!(retro_audio_buffer_status_callback, callback) == 0);
 
+    assert!(std::mem::size_of::<retro_audio_sample_float_callback>() == 4);
+    assert!(std::mem::align_of::<retro_audio_sample_float_callback>() == 4);
+    assert!(std::mem::offset_of!(retro_audio_sample_float_callback, batch) == 0);
+
+    assert!(std::mem::size_of::<retro_audio_sample_multi_callback>() == 8);
+    assert!(std::mem::align_of::<retro_audio_sample_multi_callback>() == 4);
+    assert!(std::mem::offset_of!(retro_audio_sample_multi_callback, batch_int16) == 0);
+    assert!(std::mem::offset_of!(retro_audio_sample_multi_callback, batch_float) == 4);
+
     let frame_time_reference_offset = (std::mem::size_of::<retro_frame_time_callback_t>()
         + std::mem::align_of::<retro_usec_t>()
         - 1)
@@ -2494,6 +2553,15 @@ const _: () = {
     assert!(std::mem::align_of::<retro_audio_buffer_status_callback>() == 4);
     assert!(std::mem::offset_of!(retro_audio_buffer_status_callback, callback) == 0);
 
+    assert!(std::mem::size_of::<retro_audio_sample_float_callback>() == 4);
+    assert!(std::mem::align_of::<retro_audio_sample_float_callback>() == 4);
+    assert!(std::mem::offset_of!(retro_audio_sample_float_callback, batch) == 0);
+
+    assert!(std::mem::size_of::<retro_audio_sample_multi_callback>() == 8);
+    assert!(std::mem::align_of::<retro_audio_sample_multi_callback>() == 4);
+    assert!(std::mem::offset_of!(retro_audio_sample_multi_callback, batch_int16) == 0);
+    assert!(std::mem::offset_of!(retro_audio_sample_multi_callback, batch_float) == 4);
+
     let frame_time_reference_offset = (std::mem::size_of::<retro_frame_time_callback_t>()
         + std::mem::align_of::<retro_usec_t>()
         - 1)
@@ -2952,6 +3020,15 @@ const _: () = {
     assert!(std::mem::size_of::<retro_audio_buffer_status_callback>() == 8);
     assert!(std::mem::align_of::<retro_audio_buffer_status_callback>() == 8);
     assert!(std::mem::offset_of!(retro_audio_buffer_status_callback, callback) == 0);
+
+    assert!(std::mem::size_of::<retro_audio_sample_float_callback>() == 8);
+    assert!(std::mem::align_of::<retro_audio_sample_float_callback>() == 8);
+    assert!(std::mem::offset_of!(retro_audio_sample_float_callback, batch) == 0);
+
+    assert!(std::mem::size_of::<retro_audio_sample_multi_callback>() == 16);
+    assert!(std::mem::align_of::<retro_audio_sample_multi_callback>() == 8);
+    assert!(std::mem::offset_of!(retro_audio_sample_multi_callback, batch_int16) == 0);
+    assert!(std::mem::offset_of!(retro_audio_sample_multi_callback, batch_float) == 8);
 
     assert!(std::mem::size_of::<retro_frame_time_callback>() == 16);
     assert!(std::mem::align_of::<retro_frame_time_callback>() == 8);

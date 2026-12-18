@@ -10,12 +10,12 @@ use std::ptr;
 use enumflags2::{BitFlags, bitflags};
 
 use crate::{
-    CameraInterface, CameraRequest, ControllerInfo, DiskControlInterfaceVersion, Environment,
-    ExtendedGameInfo, FrameTime, InputDescriptor, InputDescriptorStorage, InputDeviceCapabilities,
-    LedInterface, LocationInterface, LogLevel, MemoryMapDescriptor, MicrophoneInterface,
-    MidiInterface, NetplayClientId, PerfInterface, RumbleInterface, SavestateContext,
-    SensorInterface, SerializationQuirks, SoftwareFramebuffer, SoftwareFramebufferRequest,
-    SubsystemInfo, SystemAvInfo, raw,
+    AudioSampleFormat, AudioSampleFormats, CameraInterface, CameraRequest, ControllerInfo,
+    DiskControlInterfaceVersion, Environment, ExtendedGameInfo, FrameTime, InputDescriptor,
+    InputDescriptorStorage, InputDeviceCapabilities, LedInterface, LocationInterface, LogLevel,
+    MemoryMapDescriptor, MicrophoneInterface, MidiInterface, NetplayClientId, PerfInterface,
+    RumbleInterface, SavestateContext, SensorInterface, SerializationQuirks, SoftwareFramebuffer,
+    SoftwareFramebufferRequest, SubsystemInfo, SystemAvInfo, raw,
 };
 
 #[bitflags]
@@ -1046,6 +1046,46 @@ impl Environment<'_> {
             raw::RETRO_ENVIRONMENT_SET_AUDIO_CALLBACK,
             (&mut callback as *mut raw::retro_audio_callback).cast::<c_void>(),
         )
+    }
+
+    /// Asks for float samples (`RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_FLOAT`).
+    ///
+    /// Call once from `Core::load_game`, after any `set_audio_callback`. After
+    /// `true`, send float audio only, through `Runtime::audio_sample_batch_float`
+    /// or `audio_sample_batch_multi_float`, until the game unloads.
+    pub fn negotiate_float_audio(&mut self) -> bool {
+        let mut callback = raw::retro_audio_sample_float_callback::default();
+        let accepted = self.call_env(
+            raw::RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_FLOAT,
+            (&mut callback as *mut raw::retro_audio_sample_float_callback).cast::<c_void>(),
+        ) && callback.batch.is_some();
+        self.state.callbacks.audio_sample_batch_float = callback.batch.filter(|_| accepted);
+        accepted
+    }
+
+    /// Asks for frames of more than two channels
+    /// (`RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_MULTI`).
+    ///
+    /// Call once from `Core::load_game`, after `negotiate_float_audio` when the
+    /// core wants float samples. Returns the formats `Runtime`'s multichannel
+    /// calls take; send only those until the game unloads.
+    pub fn negotiate_multichannel_audio(&mut self) -> Option<AudioSampleFormats> {
+        let mut callback = raw::retro_audio_sample_multi_callback::default();
+        let accepted = self.call_env(
+            raw::RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_MULTI,
+            (&mut callback as *mut raw::retro_audio_sample_multi_callback).cast::<c_void>(),
+        ) && callback.batch_int16.is_some();
+        if !accepted {
+            self.state.callbacks.audio_sample_multi =
+                raw::retro_audio_sample_multi_callback::default();
+            return None;
+        }
+        self.state.callbacks.audio_sample_multi = callback;
+        let mut formats = AudioSampleFormats::from(AudioSampleFormat::Int16);
+        if callback.batch_float.is_some() {
+            formats |= AudioSampleFormat::Float;
+        }
+        Some(formats)
     }
 
     pub fn set_frame_time_callback(&mut self, reference: FrameTime) -> bool {

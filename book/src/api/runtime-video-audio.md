@@ -17,7 +17,7 @@ borrow only during the current callback.
 | --- | --- |
 | Input | `poll_input`, `joypad_pressed`, `joypad_buttons`, `analog_axis`, `mouse_axis`, `pointer_pressed` |
 | Video | `video_refresh_frame_with_audio`, `video_refresh_hw_with_audio`, `video_refresh_dupe_with_audio` |
-| Audio | `audio_sample`, `audio_sample_batch`, combined video/audio helpers |
+| Audio | `audio_sample`, `audio_sample_batch`, combined video/audio helpers, and float or multichannel batches after negotiation |
 | Hardware rendering | `current_framebuffer`, `hw_proc_address` through `Runtime::create_glow_context` |
 | Messages and logs | `set_message`, `logger` |
 | Environment | `environment()` for runtime-valid environment commands |
