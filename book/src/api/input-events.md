@@ -140,6 +140,7 @@ Register event callbacks from `Core::configure_events`. Every callback receives
 | Camera deinitialized | `add_camera_deinitialized_listener(Self::camera_deinitialized)` | `remove_camera_deinitialized_listener(Self::camera_deinitialized)` | `fn camera_deinitialized(&mut self)` |
 | Camera raw frame | `add_camera_raw_frame_listener(Self::camera_raw_frame)` | `remove_camera_raw_frame_listener(Self::camera_raw_frame)` | `fn camera_raw_frame(&mut self, frame: CameraRawFrame<'_>)` |
 | Camera texture frame | `add_camera_texture_frame_listener(Self::camera_texture_frame)` | `remove_camera_texture_frame_listener(Self::camera_texture_frame)` | `fn camera_texture_frame(&mut self, frame: CameraTextureFrame)` |
+| Camera planar frame | `add_camera_planar_frame_listener(Self::camera_planar_frame)` | `remove_camera_planar_frame_listener(Self::camera_planar_frame)` | `fn camera_planar_frame(&mut self, frame: CameraPlanarFrame<'_>)` |
 
 Payload types keep libretro units but hide raw callback table details:
 
@@ -156,9 +157,11 @@ Payload types keep libretro units but hide raw callback table details:
 - Location lifecycle callbacks have no extra payload. They tell the core when
   the frontend-owned location interface has initialized or deinitialized.
 - Camera lifecycle callbacks have no extra payload. Camera frame callbacks carry
-  either `CameraRawFrame<'_>` with `pixels`, `width`, `height`, and
-  `pitch_bytes`, or `CameraTextureFrame` with `texture_id`, `texture_target`,
-  and a 3x3 `affine` transform.
+  `CameraRawFrame<'_>` with `pixels`, `width`, `height`, and `pitch_bytes`;
+  `CameraTextureFrame` with `texture_id`, `texture_target`, and a 3x3 `affine`
+  transform; or `CameraPlanarFrame<'_>` with `y`, `cb`, and `cr` planes, a
+  `chroma_step` of 1 (I420) or 2 (NV12/NV21), `rotation`, and range and matrix
+  `flags`.
 
 Tutorial: [Input](../input.md).
 

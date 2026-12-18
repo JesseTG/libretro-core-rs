@@ -51,8 +51,9 @@ pub use callbacks::{
     AudioBufferOccupancy, AudioBufferStatus, AudioCallbackState, CoreProcAddress, FrameTime,
 };
 pub use camera::{
-    CameraCapabilities, CameraCapability, CameraFrameSize, CameraInterface, CameraRawFrame,
-    CameraRequest, CameraTextureFrame, CameraTextureId, CameraTextureTarget,
+    CameraCapabilities, CameraCapability, CameraFrameSize, CameraInterface, CameraPlanarFlag,
+    CameraPlanarFlags, CameraPlanarFrame, CameraPlane, CameraRawFrame, CameraRequest,
+    CameraTextureFrame, CameraTextureId, CameraTextureTarget,
 };
 pub use content::ContentContract;
 pub use disk::{DiskControlInterfaceVersion, DiskIndex, DiskTrayState};
@@ -466,6 +467,7 @@ type FrameTimeHandler = Box<dyn Fn(&mut dyn Core, FrameTime) + Send + Sync>;
 type LocationLifecycleHandler = Box<dyn Fn(&mut dyn Core) + Send + Sync>;
 type CameraRawFrameHandler = Box<dyn Fn(&mut dyn Core, CameraRawFrame<'_>) + Send + Sync>;
 type CameraTextureFrameHandler = Box<dyn Fn(&mut dyn Core, CameraTextureFrame) + Send + Sync>;
+type CameraPlanarFrameHandler = Box<dyn Fn(&mut dyn Core, CameraPlanarFrame<'_>) + Send + Sync>;
 
 type ListenerId = usize;
 
@@ -504,6 +506,7 @@ struct CoreEventHandlers {
     camera_deinitialized: Vec<EventListener<LocationLifecycleHandler>>,
     camera_raw_frame: Vec<EventListener<CameraRawFrameHandler>>,
     camera_texture_frame: Vec<EventListener<CameraTextureFrameHandler>>,
+    camera_planar_frame: Vec<EventListener<CameraPlanarFrameHandler>>,
 }
 
 impl CoreEventHandlers {
@@ -589,6 +592,12 @@ impl CoreEventHandlers {
 
     fn dispatch_camera_texture_frame(&self, core: &mut dyn Core, frame: CameraTextureFrame) {
         for listener in &self.camera_texture_frame {
+            (listener.callback)(core, frame);
+        }
+    }
+
+    fn dispatch_camera_planar_frame(&self, core: &mut dyn Core, frame: CameraPlanarFrame<'_>) {
+        for listener in &self.camera_planar_frame {
             (listener.callback)(core, frame);
         }
     }
@@ -879,6 +888,36 @@ impl<C: Core> CoreEventConfig<C> {
     ) -> &mut Self {
         remove_listener(
             &mut self.handlers.camera_texture_frame,
+            listener as ListenerId,
+        );
+        self
+    }
+
+    /// Frames arrive only if the camera request includes
+    /// `CameraCapability::Planar` and the frontend grants it.
+    pub fn add_camera_planar_frame_listener(
+        &mut self,
+        listener: fn(&mut C, CameraPlanarFrame<'_>),
+    ) -> &mut Self {
+        add_listener(
+            &mut self.handlers.camera_planar_frame,
+            listener as ListenerId,
+            Box::new(move |core, frame| {
+                let core = (core as &mut dyn Any)
+                    .downcast_mut::<C>()
+                    .expect("registered camera planar-frame listener received the wrong core type");
+                listener(core, frame);
+            }),
+        );
+        self
+    }
+
+    pub fn remove_camera_planar_frame_listener(
+        &mut self,
+        listener: fn(&mut C, CameraPlanarFrame<'_>),
+    ) -> &mut Self {
+        remove_listener(
+            &mut self.handlers.camera_planar_frame,
             listener as ListenerId,
         );
         self
@@ -3175,6 +3214,24 @@ pub(crate) unsafe extern "C" fn camera_frame_opengl_texture_trampoline(
     });
 }
 
+pub(crate) unsafe extern "C" fn camera_frame_planar_trampoline(
+    frame: *const raw::retro_camera_planar_frame,
+) {
+    // SAFETY: The frontend's planes are valid for the duration of this call.
+    let Some(frame) = (unsafe { CameraPlanarFrame::from_raw(frame) }) else {
+        return;
+    };
+    with_state("camera_frame_planar", (), |state| {
+        catch_state_callback(state, "camera_frame_planar", (), |state| {
+            state.with_core(|core, state| {
+                state
+                    .event_handlers
+                    .dispatch_camera_planar_frame(core, frame);
+            });
+        });
+    });
+}
+
 pub(crate) unsafe extern "C" fn disk_set_eject_state_trampoline(ejected: bool) -> bool {
     with_state("disk_set_tray_state", false, |state| {
         catch_state_callback(state, "disk_set_tray_state", false, |state| {
@@ -3572,6 +3629,12 @@ mod tests {
             texture_id: u32,
             texture_target: u32,
             affine: [f32; 9],
+        },
+        Planar {
+            width: u32,
+            luma: Vec<u8>,
+            cb: Vec<u8>,
+            cr: Vec<u8>,
         },
     }
 
@@ -4368,7 +4431,8 @@ mod tests {
                 .add_camera_initialized_listener(Self::camera_initialized)
                 .add_camera_deinitialized_listener(Self::camera_deinitialized)
                 .add_camera_raw_frame_listener(Self::camera_raw_frame)
-                .add_camera_texture_frame_listener(Self::camera_texture_frame);
+                .add_camera_texture_frame_listener(Self::camera_texture_frame)
+                .add_camera_planar_frame_listener(Self::camera_planar_frame);
         }
     }
 
@@ -4407,6 +4471,18 @@ mod tests {
                     texture_id: frame.texture_id.get(),
                     texture_target: frame.texture_target.get(),
                     affine: frame.affine,
+                });
+        }
+
+        fn camera_planar_frame(&mut self, frame: CameraPlanarFrame<'_>) {
+            self.calls
+                .lock()
+                .expect("camera calls mutex poisoned")
+                .push(CameraEvent::Planar {
+                    width: frame.width,
+                    luma: frame.y.data.to_vec(),
+                    cb: frame.cb.data.to_vec(),
+                    cr: frame.cr.data.to_vec(),
                 });
         }
     }
@@ -6452,6 +6528,7 @@ mod tests {
                 assert_eq!(callback.height, 240);
                 assert!(callback.frame_raw_framebuffer.is_some());
                 assert!(callback.frame_opengl_texture.is_some());
+                assert!(callback.frame_planar.is_some());
                 assert!(callback.initialized.is_some());
                 assert!(callback.deinitialized.is_some());
                 callback.start = Some(capture_camera_start);
@@ -8450,6 +8527,7 @@ mod tests {
             .expect("camera callback should be captured");
         let pixels = [0xff00_0001, 0xff00_0002, 0xff00_0003, 0xff00_0004];
         let affine = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.25, 0.5, 1.0];
+        let (luma, cb, cr) = ([1u8, 2, 3, 4], [5u8], [6u8]);
         unsafe {
             callback
                 .initialized
@@ -8466,6 +8544,19 @@ mod tests {
                 .frame_opengl_texture
                 .expect("texture frame callback should be set")(
                 7, 0x0de1, affine.as_ptr()
+            );
+            callback
+                .frame_planar
+                .expect("planar frame callback should be set")(
+                &raw::retro_camera_planar_frame {
+                    planes: [luma.as_ptr(), cb.as_ptr(), cr.as_ptr()],
+                    strides: [2, 1, 1],
+                    chroma_step: 1,
+                    width: 2,
+                    height: 2,
+                    rotation: 0,
+                    flags: 0,
+                },
             );
             callback
                 .deinitialized
@@ -8498,6 +8589,12 @@ mod tests {
                     texture_id: 7,
                     texture_target: 0x0de1,
                     affine,
+                },
+                CameraEvent::Planar {
+                    width: 2,
+                    luma: luma.to_vec(),
+                    cb: cb.to_vec(),
+                    cr: cr.to_vec(),
                 },
                 CameraEvent::Deinitialized,
             ]

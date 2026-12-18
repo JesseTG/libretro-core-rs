@@ -1236,6 +1236,9 @@ impl Environment<'_> {
         if !self.state.event_handlers.camera_texture_frame.is_empty() {
             interface.frame_opengl_texture = Some(crate::camera_frame_opengl_texture_trampoline);
         }
+        if !self.state.event_handlers.camera_planar_frame.is_empty() {
+            interface.frame_planar = Some(crate::camera_frame_planar_trampoline);
+        }
         if !self.state.event_handlers.camera_initialized.is_empty() {
             interface.initialized = Some(crate::camera_initialized_trampoline);
         }

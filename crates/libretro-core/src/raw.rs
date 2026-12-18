@@ -260,6 +260,8 @@ pub const RETRO_SENSOR_GYROSCOPE_X: u32 = 3;
 pub const RETRO_SENSOR_GYROSCOPE_Y: u32 = 4;
 pub const RETRO_SENSOR_GYROSCOPE_Z: u32 = 5;
 pub const RETRO_SENSOR_ILLUMINANCE: u32 = 6;
+pub const RETRO_CAMERA_PLANAR_FULL_RANGE: u32 = 1 << 0;
+pub const RETRO_CAMERA_PLANAR_BT709: u32 = 1 << 1;
 pub const RETRO_SIMD_SSE: u64 = 1 << 0;
 pub const RETRO_SIMD_SSE2: u64 = 1 << 1;
 pub const RETRO_SIMD_VMX: u64 = 1 << 2;
@@ -345,6 +347,8 @@ pub type retro_camera_frame_raw_framebuffer_t =
     Option<unsafe extern "C" fn(buffer: *const u32, width: u32, height: u32, pitch: usize)>;
 pub type retro_camera_frame_opengl_texture_t =
     Option<unsafe extern "C" fn(texture_id: u32, texture_target: u32, affine: *const f32)>;
+pub type retro_camera_frame_planar_t =
+    Option<unsafe extern "C" fn(frame: *const retro_camera_planar_frame)>;
 pub type retro_set_eject_state_t = Option<unsafe extern "C" fn(ejected: bool) -> bool>;
 pub type retro_get_eject_state_t = Option<unsafe extern "C" fn() -> bool>;
 pub type retro_get_image_index_t = Option<unsafe extern "C" fn() -> u32>;
@@ -590,6 +594,7 @@ pub enum retro_pixel_format {
 pub enum retro_camera_buffer {
     OpenGlTexture = 0,
     RawFramebuffer = 1,
+    Planar = 2,
 }
 
 #[repr(i32)]
@@ -1019,6 +1024,20 @@ pub struct retro_camera_callback {
     pub frame_opengl_texture: retro_camera_frame_opengl_texture_t,
     pub initialized: retro_camera_lifetime_status_t,
     pub deinitialized: retro_camera_lifetime_status_t,
+    /// Read only when `caps` has the planar bit.
+    pub frame_planar: retro_camera_frame_planar_t,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct retro_camera_planar_frame {
+    pub planes: [*const u8; 3],
+    pub strides: [usize; 3],
+    pub chroma_step: usize,
+    pub width: u32,
+    pub height: u32,
+    pub rotation: u32,
+    pub flags: u32,
 }
 
 #[repr(C)]
@@ -1678,7 +1697,7 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_sensor_interface, set_sensor_state) == 0);
     assert!(std::mem::offset_of!(retro_sensor_interface, get_sensor_input) == 4);
 
-    assert!(std::mem::size_of::<retro_camera_callback>() == 40);
+    assert!(std::mem::size_of::<retro_camera_callback>() == by_u64_align(44, 48));
     assert!(std::mem::align_of::<retro_camera_callback>() == by_u64_align(4, 8));
     assert!(std::mem::offset_of!(retro_camera_callback, caps) == 0);
     assert!(std::mem::offset_of!(retro_camera_callback, width) == 8);
@@ -1689,6 +1708,17 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_camera_callback, frame_opengl_texture) == 28);
     assert!(std::mem::offset_of!(retro_camera_callback, initialized) == 32);
     assert!(std::mem::offset_of!(retro_camera_callback, deinitialized) == 36);
+    assert!(std::mem::offset_of!(retro_camera_callback, frame_planar) == 40);
+
+    assert!(std::mem::size_of::<retro_camera_planar_frame>() == 44);
+    assert!(std::mem::align_of::<retro_camera_planar_frame>() == 4);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, planes) == 0);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, strides) == 12);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, chroma_step) == 24);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, width) == 28);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, height) == 32);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, rotation) == 36);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, flags) == 40);
 
     assert!(std::mem::size_of::<retro_location_callback>() == 24);
     assert!(std::mem::align_of::<retro_location_callback>() == 4);
@@ -2217,9 +2247,9 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_sensor_interface, get_sensor_input) == 4);
 
     // `retro_camera_callback` embeds a `u64` field, so on ARMv7 EABI the
-    // struct alignment bumps from 4 to 8. The overall size stays 40 because
-    // the trailing function pointers already fill out to a multiple of 8.
-    assert!(std::mem::size_of::<retro_camera_callback>() == 40);
+    // struct alignment bumps from 4 to 8, which pads the 44 bytes of fields
+    // to 48.
+    assert!(std::mem::size_of::<retro_camera_callback>() == 48);
     assert!(std::mem::align_of::<retro_camera_callback>() == 8);
     assert!(std::mem::offset_of!(retro_camera_callback, caps) == 0);
     assert!(std::mem::offset_of!(retro_camera_callback, width) == 8);
@@ -2230,6 +2260,17 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_camera_callback, frame_opengl_texture) == 28);
     assert!(std::mem::offset_of!(retro_camera_callback, initialized) == 32);
     assert!(std::mem::offset_of!(retro_camera_callback, deinitialized) == 36);
+    assert!(std::mem::offset_of!(retro_camera_callback, frame_planar) == 40);
+
+    assert!(std::mem::size_of::<retro_camera_planar_frame>() == 44);
+    assert!(std::mem::align_of::<retro_camera_planar_frame>() == 4);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, planes) == 0);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, strides) == 12);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, chroma_step) == 24);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, width) == 28);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, height) == 32);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, rotation) == 36);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, flags) == 40);
 
     assert!(std::mem::size_of::<retro_location_callback>() == 24);
     assert!(std::mem::align_of::<retro_location_callback>() == 4);
@@ -2690,7 +2731,7 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_sensor_interface, set_sensor_state) == 0);
     assert!(std::mem::offset_of!(retro_sensor_interface, get_sensor_input) == 8);
 
-    assert!(std::mem::size_of::<retro_camera_callback>() == 64);
+    assert!(std::mem::size_of::<retro_camera_callback>() == 72);
     assert!(std::mem::align_of::<retro_camera_callback>() == 8);
     assert!(std::mem::offset_of!(retro_camera_callback, caps) == 0);
     assert!(std::mem::offset_of!(retro_camera_callback, width) == 8);
@@ -2701,6 +2742,17 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_camera_callback, frame_opengl_texture) == 40);
     assert!(std::mem::offset_of!(retro_camera_callback, initialized) == 48);
     assert!(std::mem::offset_of!(retro_camera_callback, deinitialized) == 56);
+    assert!(std::mem::offset_of!(retro_camera_callback, frame_planar) == 64);
+
+    assert!(std::mem::size_of::<retro_camera_planar_frame>() == 72);
+    assert!(std::mem::align_of::<retro_camera_planar_frame>() == 8);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, planes) == 0);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, strides) == 24);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, chroma_step) == 48);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, width) == 56);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, height) == 60);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, rotation) == 64);
+    assert!(std::mem::offset_of!(retro_camera_planar_frame, flags) == 68);
 
     assert!(std::mem::size_of::<retro_location_callback>() == 48);
     assert!(std::mem::align_of::<retro_location_callback>() == 8);

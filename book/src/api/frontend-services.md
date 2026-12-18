@@ -177,7 +177,9 @@ if camera.capabilities().contains(CameraCapability::RawFramebuffer) {
 ```
 
 `CameraRequest::open_gl_texture()` selects texture delivery and pairs with
-the `camera_texture_frame` event. See
+the `camera_texture_frame` event. `CameraRequest::planar()` asks for the
+capture device's own YCbCr planes, which skips the frontend's conversion
+pass, and pairs with the `camera_planar_frame` event. See
 [Input and Events](input-events.md#event-callback-reference) for the
 matching frame-callback shapes.
 
