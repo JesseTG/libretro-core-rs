@@ -178,8 +178,14 @@ pub const RETRO_ENVIRONMENT_EXEC_MEM_ALLOC: u32 = 83;
 pub const RETRO_ENVIRONMENT_EXEC_MEM_FREE: u32 = 84;
 pub const RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_FLOAT: u32 = 85 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_MEMORY_STATUS: u32 = 86 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+/// The header asks cores to use `RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS`
+/// instead, so it has no typed wrapper.
+#[allow(dead_code)]
+pub const RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS_2: u32 = 87;
 pub const RETRO_ENVIRONMENT_GET_VFS_AUTHORIZED_LOCATIONS: u32 = 93 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 pub const RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_MULTI: u32 = 94 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME: u32 = 105 | RETRO_ENVIRONMENT_EXPERIMENTAL;
+pub const RETRO_ENVIRONMENT_GET_EXECUTION_PHASE: u32 = 106 | RETRO_ENVIRONMENT_EXPERIMENTAL;
 
 pub const RETRO_AV_ENABLE_VIDEO: u32 = 1 << 0;
 pub const RETRO_AV_ENABLE_AUDIO: u32 = 1 << 1;
@@ -207,6 +213,7 @@ pub const RETRO_SERIALIZATION_QUIRK_FRONT_VARIABLE_SIZE: u64 = 1 << 3;
 pub const RETRO_SERIALIZATION_QUIRK_SINGLE_SESSION: u64 = 1 << 4;
 pub const RETRO_SERIALIZATION_QUIRK_ENDIAN_DEPENDENT: u64 = 1 << 5;
 pub const RETRO_SERIALIZATION_QUIRK_PLATFORM_DEPENDENT: u64 = 1 << 6;
+pub const RETRO_SAVESTATE_LIFETIME_VERSION: u32 = 1;
 pub const RETRO_MEMDESC_CONST: u64 = 1 << 0;
 pub const RETRO_MEMDESC_BIGENDIAN: u64 = 1 << 1;
 pub const RETRO_MEMDESC_SYSTEM_RAM: u64 = 1 << 2;
@@ -358,6 +365,7 @@ pub type retro_audio_buffer_status_callback_t =
     Option<unsafe extern "C" fn(active: bool, occupancy: u32, underrun_likely: bool)>;
 pub type retro_usec_t = i64;
 pub type retro_frame_time_callback_t = Option<unsafe extern "C" fn(usec: retro_usec_t)>;
+pub type retro_savestate_release_t = Option<unsafe extern "C" fn(data: *const c_void, size: usize)>;
 pub type retro_input_poll_t = Option<unsafe extern "C" fn()>;
 pub type retro_input_state_t =
     Option<unsafe extern "C" fn(port: u32, device: u32, index: u32, id: u32) -> i16>;
@@ -723,6 +731,17 @@ pub enum retro_savestate_context {
 #[repr(i32)]
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum retro_execution_phase {
+    #[default]
+    Retained = 0,
+    Replay = 1,
+    Speculative = 2,
+    Unknown = i32::MAX,
+}
+
+#[repr(i32)]
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum retro_language {
     #[default]
     English = 0,
@@ -775,6 +794,8 @@ const _: () = {
     assert!(std::mem::align_of::<retro_power_state>() == 4);
     assert!(std::mem::size_of::<retro_savestate_context>() == 4);
     assert!(std::mem::align_of::<retro_savestate_context>() == 4);
+    assert!(std::mem::size_of::<retro_execution_phase>() == 4);
+    assert!(std::mem::align_of::<retro_execution_phase>() == 4);
     assert!(std::mem::size_of::<retro_rumble_effect>() == 4);
     assert!(std::mem::align_of::<retro_rumble_effect>() == 4);
 };
@@ -1363,6 +1384,13 @@ pub struct retro_fastforwarding_override {
 pub struct retro_throttle_state {
     pub mode: u32,
     pub rate: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct retro_savestate_lifetime {
+    pub version: u32,
+    pub release: retro_savestate_release_t,
 }
 
 #[repr(C)]
@@ -2080,6 +2108,11 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_throttle_state, mode) == 0);
     assert!(std::mem::offset_of!(retro_throttle_state, rate) == 4);
 
+    assert!(std::mem::size_of::<retro_savestate_lifetime>() == 8);
+    assert!(std::mem::align_of::<retro_savestate_lifetime>() == 4);
+    assert!(std::mem::offset_of!(retro_savestate_lifetime, version) == 0);
+    assert!(std::mem::offset_of!(retro_savestate_lifetime, release) == 4);
+
     assert!(std::mem::size_of::<retro_memory_status>() == 16);
     assert!(std::mem::align_of::<retro_memory_status>() == by_u64_align(4, 8));
     assert!(std::mem::offset_of!(retro_memory_status, free) == 0);
@@ -2658,6 +2691,11 @@ const _: () = {
     assert!(std::mem::offset_of!(retro_throttle_state, mode) == 0);
     assert!(std::mem::offset_of!(retro_throttle_state, rate) == 4);
 
+    assert!(std::mem::size_of::<retro_savestate_lifetime>() == 8);
+    assert!(std::mem::align_of::<retro_savestate_lifetime>() == 4);
+    assert!(std::mem::offset_of!(retro_savestate_lifetime, version) == 0);
+    assert!(std::mem::offset_of!(retro_savestate_lifetime, release) == 4);
+
     assert!(std::mem::size_of::<retro_memory_status>() == 16);
     assert!(std::mem::align_of::<retro_memory_status>() == by_u64_align(4, 8));
     assert!(std::mem::offset_of!(retro_memory_status, free) == 0);
@@ -3127,6 +3165,11 @@ const _: () = {
     assert!(std::mem::align_of::<retro_throttle_state>() == 4);
     assert!(std::mem::offset_of!(retro_throttle_state, mode) == 0);
     assert!(std::mem::offset_of!(retro_throttle_state, rate) == 4);
+
+    assert!(std::mem::size_of::<retro_savestate_lifetime>() == 16);
+    assert!(std::mem::align_of::<retro_savestate_lifetime>() == 8);
+    assert!(std::mem::offset_of!(retro_savestate_lifetime, version) == 0);
+    assert!(std::mem::offset_of!(retro_savestate_lifetime, release) == 8);
 
     assert!(std::mem::size_of::<retro_memory_status>() == 16);
     assert!(std::mem::align_of::<retro_memory_status>() == 8);

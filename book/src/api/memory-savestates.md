@@ -132,7 +132,8 @@ match env.savestate_context() {
 ```
 
 `SavestateContext` variants: `Normal`, `RunaheadSameInstance`,
-`RunaheadSameBinary`, `RollbackNetplay`, `Unknown(i32)`.
+`RunaheadSameBinary`, `RollbackNetplay`, `SameInstanceManaged`,
+`Unknown(i32)`.
 
 If the core's serialization has limitations, declare them so the frontend
 can avoid scenarios that would corrupt:
@@ -151,6 +152,37 @@ fn on_set_environment(&mut self, env: &mut Environment<'_>) {
 
 The return value of `set_serialization_quirks` is the subset of quirks the
 frontend accepted — useful when negotiating with older frontends.
+
+## Managed Savestates
+
+A core that sets a savestate release callback lets the frontend keep states
+that never leave the core instance. The frontend reports
+`SameInstanceManaged` as the savestate context while it saves and loads them,
+so they may refer to the core's own resources, such as GPU objects, instead of
+copying them:
+
+```rust,ignore
+fn configure_events(&mut self, events: &mut CoreEventConfig<Self>) {
+    events.set_savestate_release_callback(Self::savestate_released);
+}
+
+fn savestate_released(&mut self, state: &[u8]) {
+    self.free_resources_named_in(state);
+}
+```
+
+The library registers the callback from `retro_set_environment`. Each
+successful managed save is released once, after its last load. The frontend
+releases every managed state before it destroys the hardware context, before
+`unload_game`, and before `deinit`, and keeps at most 16 at a time.
+
+`Environment::execution_phase` tells the current `run` what becomes of the
+state it produces, with or without a release callback:
+
+- `Retained`: kept. The frontend may still replay the frame later.
+- `Replay`: a retained frame run again with corrected input. Its state replaces
+  the first run's; don't emit that frame's effects twice.
+- `Speculative`: discarded.
 
 ## Cheats
 

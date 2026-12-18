@@ -11,12 +11,12 @@ use enumflags2::{BitFlags, bitflags};
 
 use crate::{
     AudioSampleFormat, AudioSampleFormats, CameraInterface, CameraRequest, ControllerInfo,
-    DiskControlInterfaceVersion, Environment, ExecMemMode, ExecMemRegion, ExtendedGameInfo,
-    FrameTime, InputDescriptor, InputDescriptorStorage, InputDeviceCapabilities, LedInterface,
-    LocationInterface, LogLevel, MemoryMapDescriptor, MemoryStatus, MicrophoneInterface,
-    MidiInterface, NetplayClientId, PerfInterface, RumbleInterface, SavestateContext,
-    SensorInterface, SerializationQuirks, SoftwareFramebuffer, SoftwareFramebufferRequest,
-    SubsystemInfo, SystemAvInfo, raw,
+    DiskControlInterfaceVersion, Environment, ExecMemMode, ExecMemRegion, ExecutionPhase,
+    ExtendedGameInfo, FrameTime, InputDescriptor, InputDescriptorStorage, InputDeviceCapabilities,
+    LedInterface, LocationInterface, LogLevel, MemoryMapDescriptor, MemoryStatus,
+    MicrophoneInterface, MidiInterface, NetplayClientId, PerfInterface, RumbleInterface,
+    SavestateContext, SensorInterface, SerializationQuirks, SoftwareFramebuffer,
+    SoftwareFramebufferRequest, SubsystemInfo, SystemAvInfo, raw,
 };
 
 #[bitflags]
@@ -789,6 +789,35 @@ impl Environment<'_> {
             (&mut context as *mut i32).cast::<c_void>(),
         ) {
             Some(SavestateContext::from_raw(context))
+        } else {
+            None
+        }
+    }
+
+    /// Registers the callback set with
+    /// `CoreEventConfig::set_savestate_release_callback`
+    /// (`RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME`). The library calls this
+    /// from `retro_set_environment` when that callback is set.
+    pub fn set_savestate_lifetime(&mut self) -> bool {
+        let mut lifetime = raw::retro_savestate_lifetime {
+            version: raw::RETRO_SAVESTATE_LIFETIME_VERSION,
+            release: Some(crate::savestate_release_trampoline),
+        };
+        self.call_env(
+            raw::RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME,
+            (&mut lifetime as *mut raw::retro_savestate_lifetime).cast::<c_void>(),
+        )
+    }
+
+    /// What the frontend does with the state the current `run` produces
+    /// (`RETRO_ENVIRONMENT_GET_EXECUTION_PHASE`).
+    pub fn execution_phase(&mut self) -> Option<ExecutionPhase> {
+        let mut phase = ExecutionPhase::Retained.as_raw();
+        if self.call_env(
+            raw::RETRO_ENVIRONMENT_GET_EXECUTION_PHASE,
+            (&mut phase as *mut i32).cast::<c_void>(),
+        ) {
+            Some(ExecutionPhase::from_raw(phase))
         } else {
             None
         }

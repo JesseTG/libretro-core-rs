@@ -487,6 +487,40 @@ impl SavestateContext {
     }
 }
 
+/// What the frontend does with the state the current `run` produces.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ExecutionPhase {
+    /// Kept, and run for the first time. A replay of it may still follow.
+    #[default]
+    Retained,
+    /// A retained frame run again with corrected input. Its state replaces the
+    /// first run's; effects the first run emitted should not be emitted again.
+    Replay,
+    /// Always discarded.
+    Speculative,
+    Unknown(i32),
+}
+
+impl ExecutionPhase {
+    pub const fn from_raw(phase: i32) -> Self {
+        match phase {
+            0 => Self::Retained,
+            1 => Self::Replay,
+            2 => Self::Speculative,
+            other => Self::Unknown(other),
+        }
+    }
+
+    pub const fn as_raw(self) -> i32 {
+        match self {
+            Self::Retained => 0,
+            Self::Replay => 1,
+            Self::Speculative => 2,
+            Self::Unknown(phase) => phase,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MemoryRegion {
     SaveRam,
@@ -677,11 +711,12 @@ impl ExecMemRegion {
 #[cfg(test)]
 mod tests {
     use super::{
-        CoreMemory, ExecMemMode, FramebufferMemoryAccess, FramebufferMemoryAccessFlags,
-        FramebufferMemoryType, FramebufferMemoryTypes, MemoryDescriptorAlignment,
-        MemoryDescriptorFlag, MemoryDescriptorFlags, MemoryDescriptorMinAccessSize,
-        MemoryMapDescriptor, MemoryMapLen, MemoryMapMask, MemoryMapOffset, MemoryRegion,
-        MemoryStatus, SavestateContext, SerializationQuirk, SerializationQuirks,
+        CoreMemory, ExecMemMode, ExecutionPhase, FramebufferMemoryAccess,
+        FramebufferMemoryAccessFlags, FramebufferMemoryType, FramebufferMemoryTypes,
+        MemoryDescriptorAlignment, MemoryDescriptorFlag, MemoryDescriptorFlags,
+        MemoryDescriptorMinAccessSize, MemoryMapDescriptor, MemoryMapLen, MemoryMapMask,
+        MemoryMapOffset, MemoryRegion, MemoryStatus, SavestateContext, SerializationQuirk,
+        SerializationQuirks,
     };
 
     #[test]
@@ -774,6 +809,24 @@ mod tests {
             SavestateContext::Unknown(i32::MAX)
         );
         assert_eq!(SavestateContext::Unknown(99).as_raw(), 99);
+    }
+
+    #[test]
+    fn execution_phases_round_trip_to_libretro_ids() {
+        let phases = [
+            ExecutionPhase::Retained,
+            ExecutionPhase::Replay,
+            ExecutionPhase::Speculative,
+            ExecutionPhase::Unknown(i32::MAX),
+        ];
+
+        for phase in phases {
+            assert_eq!(ExecutionPhase::from_raw(phase.as_raw()), phase);
+        }
+        assert_eq!(
+            ExecutionPhase::Speculative.as_raw(),
+            crate::raw::retro_execution_phase::Speculative as i32
+        );
     }
 
     #[test]

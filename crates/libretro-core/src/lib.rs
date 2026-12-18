@@ -83,7 +83,7 @@ pub use input::{
     PointerAxis, PointerIndex, RumbleEffect, RumbleInterface, RumbleStrength, TouchpadIndex,
 };
 pub use memory::{
-    CoreMemory, EmulatedAddress, ExecMemMode, ExecMemRegion, ExtendedGameInfo,
+    CoreMemory, EmulatedAddress, ExecMemMode, ExecMemRegion, ExecutionPhase, ExtendedGameInfo,
     FramebufferMemoryAccess, FramebufferMemoryAccessFlags, FramebufferMemoryType,
     FramebufferMemoryTypes, MemoryDescriptorAlignment, MemoryDescriptorFlag, MemoryDescriptorFlags,
     MemoryDescriptorMinAccessSize, MemoryMapDescriptor, MemoryMapLen, MemoryMapMask,
@@ -472,6 +472,7 @@ type LocationLifecycleHandler = Box<dyn Fn(&mut dyn Core) + Send + Sync>;
 type CameraRawFrameHandler = Box<dyn Fn(&mut dyn Core, CameraRawFrame<'_>) + Send + Sync>;
 type CameraTextureFrameHandler = Box<dyn Fn(&mut dyn Core, CameraTextureFrame) + Send + Sync>;
 type CameraPlanarFrameHandler = Box<dyn Fn(&mut dyn Core, CameraPlanarFrame<'_>) + Send + Sync>;
+type SavestateReleaseHandler = Box<dyn Fn(&mut dyn Core, &[u8]) + Send + Sync>;
 
 type ListenerId = usize;
 
@@ -511,9 +512,20 @@ struct CoreEventHandlers {
     camera_raw_frame: Vec<EventListener<CameraRawFrameHandler>>,
     camera_texture_frame: Vec<EventListener<CameraTextureFrameHandler>>,
     camera_planar_frame: Vec<EventListener<CameraPlanarFrameHandler>>,
+    savestate_release: Option<SavestateReleaseHandler>,
 }
 
 impl CoreEventHandlers {
+    fn has_savestate_release(&self) -> bool {
+        self.savestate_release.is_some()
+    }
+
+    fn dispatch_savestate_release(&self, core: &mut dyn Core, state: &[u8]) {
+        if let Some(callback) = &self.savestate_release {
+            callback(core, state);
+        }
+    }
+
     fn has_keyboard_event(&self) -> bool {
         !self.keyboard_event.is_empty()
     }
@@ -753,6 +765,26 @@ impl<C: Core> CoreEventConfig<C> {
 
     pub fn clear_frame_time_callback(&mut self) -> &mut Self {
         self.handlers.frame_time = None;
+        self
+    }
+
+    /// Receives each state saved in `SavestateContext::SameInstanceManaged`
+    /// after its last use, so the core can release what the state refers to.
+    ///
+    /// Setting it registers `RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME`, which
+    /// lets the frontend save and load managed states.
+    pub fn set_savestate_release_callback(&mut self, callback: fn(&mut C, &[u8])) -> &mut Self {
+        self.handlers.savestate_release = Some(Box::new(move |core, state| {
+            let core = (core as &mut dyn Any)
+                .downcast_mut::<C>()
+                .expect("registered savestate release callback received the wrong core type");
+            callback(core, state);
+        }));
+        self
+    }
+
+    pub fn clear_savestate_release_callback(&mut self) -> &mut Self {
+        self.handlers.savestate_release = None;
         self
     }
 
@@ -2207,6 +2239,7 @@ pub mod __private {
                     let has_audio_callback = state.event_handlers.has_audio_callback();
                     let has_audio_buffer_status = state.event_handlers.has_audio_buffer_status();
                     let frame_time_reference = state.event_handlers.frame_time_reference();
+                    let has_savestate_release = state.event_handlers.has_savestate_release();
                     let mut env = Environment { state };
                     if has_keyboard_event {
                         let _ = env.set_keyboard_callback();
@@ -2219,6 +2252,9 @@ pub mod __private {
                     }
                     if let Some(reference) = frame_time_reference {
                         let _ = env.set_frame_time_callback(reference);
+                    }
+                    if has_savestate_release {
+                        let _ = env.set_savestate_lifetime();
                     }
                 });
             });
@@ -3181,6 +3217,23 @@ pub(crate) unsafe extern "C" fn audio_set_state_trampoline(enabled: bool) {
                 state
                     .event_handlers
                     .dispatch_audio_callback_state_changed(core, enabled);
+            });
+        });
+    });
+}
+
+pub(crate) unsafe extern "C" fn savestate_release_trampoline(data: *const c_void, size: usize) {
+    with_state("savestate_release", (), |state| {
+        catch_state_callback(state, "savestate_release", (), |state| {
+            let bytes = if data.is_null() {
+                &[][..]
+            } else {
+                // SAFETY: The frontend passes the `size` bytes the core saved,
+                // valid for the duration of the call.
+                unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size) }
+            };
+            state.with_core(|core, state| {
+                state.event_handlers.dispatch_savestate_release(core, bytes);
             });
         });
     });
@@ -7990,6 +8043,76 @@ mod tests {
         assert_eq!(env.memory_status(), None);
         assert_eq!(env.exec_mem_mode(), None);
         assert_eq!(env.alloc_exec_mem(100), None);
+    }
+
+    #[test]
+    fn savestate_release_callback_registers_lifetime_and_dispatches_states() {
+        static LIFETIME: Mutex<Option<raw::retro_savestate_lifetime>> = Mutex::new(None);
+
+        unsafe extern "C" fn lifetime_env(command: u32, data: *mut c_void) -> bool {
+            match command {
+                raw::RETRO_ENVIRONMENT_SET_SAVESTATE_LIFETIME => {
+                    *LIFETIME.lock().unwrap() =
+                        Some(unsafe { *data.cast::<raw::retro_savestate_lifetime>() });
+                    true
+                }
+                raw::RETRO_ENVIRONMENT_GET_EXECUTION_PHASE => {
+                    unsafe { *data.cast::<i32>() = raw::retro_execution_phase::Replay as i32 };
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        struct ManagedSavestateCore {
+            released: Arc<Mutex<Vec<Vec<u8>>>>,
+        }
+
+        impl Core for ManagedSavestateCore {
+            fn system_info(&self) -> SystemInfo {
+                SystemInfo::new("managed-savestate-test-core", "0.0.0")
+            }
+
+            fn av_info(&self) -> SystemAvInfo {
+                SystemAvInfo::default()
+            }
+
+            fn run(&mut self, _runtime: &mut Runtime<'_>) {}
+
+            fn configure_events(&mut self, events: &mut CoreEventConfig<Self>) {
+                events.set_savestate_release_callback(Self::release);
+            }
+        }
+
+        impl ManagedSavestateCore {
+            fn release(&mut self, state: &[u8]) {
+                self.released.lock().unwrap().push(state.to_vec());
+            }
+        }
+
+        let _guard = serial_test_guard();
+        let released = Arc::new(Mutex::new(Vec::new()));
+        install_global_test_core(ManagedSavestateCore {
+            released: Arc::clone(&released),
+        });
+
+        __private::retro_set_environment(Some(lifetime_env));
+
+        let lifetime = LIFETIME
+            .lock()
+            .unwrap()
+            .expect("the savestate lifetime should be registered");
+        assert_eq!(lifetime.version, raw::RETRO_SAVESTATE_LIFETIME_VERSION);
+        let release = lifetime.release.expect("release should be set");
+        let state = [1u8, 2, 3];
+        unsafe { release(state.as_ptr().cast::<c_void>(), state.len()) };
+        unsafe { release(ptr::null(), 0) };
+        assert_eq!(*released.lock().unwrap(), vec![vec![1, 2, 3], vec![]]);
+
+        let phase = with_test_state(|state| Environment { state }.execution_phase());
+        assert_eq!(phase, Some(ExecutionPhase::Replay));
+
+        clear_global_test_core();
     }
 
     #[test]

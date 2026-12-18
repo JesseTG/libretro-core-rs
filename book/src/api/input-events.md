@@ -135,6 +135,7 @@ Register event callbacks from `Core::configure_events`. Every callback receives
 | Audio callback active state changed | `add_audio_callback_state_changed_listener(Self::audio_callback_state_changed)` | `remove_audio_callback_state_changed_listener(Self::audio_callback_state_changed)` | `fn audio_callback_state_changed(&mut self, state: AudioCallbackState)` |
 | Audio buffer status changed | `add_audio_buffer_status_listener(Self::audio_buffer_status)` | `remove_audio_buffer_status_listener(Self::audio_buffer_status)` | `fn audio_buffer_status(&mut self, status: AudioBufferStatus)` |
 | Frame time reported | `set_frame_time_callback(reference, Self::frame_time)` | `clear_frame_time_callback()` | `fn frame_time(&mut self, elapsed: FrameTime)` |
+| Managed savestate released | `set_savestate_release_callback(Self::savestate_released)` | `clear_savestate_release_callback()` | `fn savestate_released(&mut self, state: &[u8])` |
 | Location initialized | `add_location_initialized_listener(Self::location_initialized)` | `remove_location_initialized_listener(Self::location_initialized)` | `fn location_initialized(&mut self)` |
 | Location deinitialized | `add_location_deinitialized_listener(Self::location_deinitialized)` | `remove_location_deinitialized_listener(Self::location_deinitialized)` | `fn location_deinitialized(&mut self)` |
 | Camera initialized | `add_camera_initialized_listener(Self::camera_initialized)` | `remove_camera_initialized_listener(Self::camera_initialized)` | `fn camera_initialized(&mut self)` |
